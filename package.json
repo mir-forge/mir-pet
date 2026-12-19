@@ -1,0 +1,21 @@
+{
+  "name": "mir-pet",
+  "version": "0.1.0",
+  "description": "MIR 桌面宠物插件：透明置顶小精灵，实时反映 Agent 状态（等待批准 / 干活 / 思考 / 出错 / 完成）。",
+  "type": "module",
+  "private": true,
+  "main": "main-main.js",
+  "scripts": {
+    "check": "node --check main-main.js && node --check src/main.js && node --check src/state.js && node --check src/geometry.js && node --check src/preload.mjs && node --check test/pet.test.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/lihaiyang/mir-pet",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lihaiyang/mir-pet.git"
+  }
+}
