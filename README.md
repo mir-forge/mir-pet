@@ -46,8 +46,8 @@ git clone https://github.com/lihaiyang/mir-pet.git \
 
 - `acp:unread` 只保存进模型，不参与状态判定。
 - **`outbox.failed` 是累计值**（MIR 的 `outbox.summary()` 统计所有历史 failed 条目，`prune()` 只清 delivered，数字永不回落）：所以首次快照只把它记作基线（`model.outboxFailedBaseline`），只有相对基线**新增**失败才在 4s 窗口内（`model.outboxErrorUntil`）闪一下 error，避免历史失败把宠物永久钉在红叉眼。
-- `assistant:toast` 的 `text` 会**自动**把气泡顶出来 4 秒（优先级高于状态文案）；过期后气泡回到「单击才显示」。
-- 单击宠物身体（非拖拽）= 显示 / 隐藏气泡；气泡无边框、轻量纯文字，最多显示 40~60 字。
+- `assistant:toast` 的 `text` 会**自动**把气泡顶出来 4 秒（优先级高于状态文案）；过期后气泡自动收回。
+- 气泡无边框、轻量纯文字：短提示（切换形象 1.8s / 双击动作气泡 1.5s）与 toast 共用一个入口 `setTip()`，到点自动收回，不再有“点一下常驻”的气泡。
 
 ---
 
@@ -58,8 +58,9 @@ git clone https://github.com/lihaiyang/mir-pet.git \
 | 直接对着透明区域点 | 完全穿透到下面的窗口（`setIgnoreMouseEvents(true, { forward: true })`） |
 | 鼠标移到宠物身体上 | 页面 `elementFromPoint` 命中 `data-hit` 图元 → IPC 关掉穿透，可以点它 |
 | 按住宠物拖动 | 主进程按 `screen.getCursorScreenPoint()` 手动 `setPosition`（比 `-webkit-app-region: drag` 更适合穿透场景），松手后位置存 `ctx.store('pos')` |
-| 单击宠物 | 显示 / 隐藏气泡 |
-| 右键点击宠物 | 循环切换 4 套形象（气泡短提示当前形象名），自动记住选择 |
+| **左键单击宠物** | 延迟 280ms 判定窗口后播放一个**轻量随机动作**（300~500ms）：轻跳一下 / 左右摇摆 / 眨眼闪一下 |
+| **左键双击宠物** | 窗口内第二次点击 → 取消单击动作，改播**明显动作** + 短气泡（1.5s 自动收回）：原地转一圈 / 连跳两下 |
+| 右键点击宠物 | 循环切换 4 套形象（气泡短提示当前形象名，1.8s 收回），自动记住选择 |
 | 托盘 → 显示/隐藏宠物 | `hide()` / `showInactive()` |
 | 托盘 → 切换形象 | 在「云朵星尘精灵 / 赛博软萌小猫 / 暖色系小狐狸 / 胶囊 OLED 机器人」间单选切换，存 `ctx.store('skin')` |
 | 托盘 → 置顶（勾选） | `setAlwaysOnTop(checked, 'screen-saver')` |
@@ -70,6 +71,23 @@ git clone https://github.com/lihaiyang/mir-pet.git \
 
 启动时位置校验：存档坐标必须落在**某个**显示器 `workArea` 内（至少 32px 可见），否则（例如外接屏被拔掉）
 回到主屏默认位置。
+
+### 点击动作清单
+
+| 意图 | 动作 id | 视觉 | 时长 | 气泡 |
+| --- | --- | --- | --- | --- |
+| 单击 | `hop` | 轻跳一下（translateY 弹起再落回 + 轻微挤压） | 420ms | — |
+| 单击 | `wiggle` | 左右摇摆（rotate ±8° 衰减） | 460ms | — |
+| 单击 | `blink` | 眨眼闪一下（`.eyes-open` 快速闭合 + 整体轻挤压） | 340ms | — |
+| 双击 | `spin` | 原地转一圈（rotate 360° + 轻微放大） | 620ms | `转一圈～` |
+| 双击 | `double-hop` | 连跳两下（两次 translateY 弹起） | 600ms | `嘿咻～` |
+
+- 判定逻辑是纯函数（`src/interaction.js`）：`resolveClickIntent(state, now)` → `pending | double`，
+  单击定时器到点后 `settleClickIntent(state)` → `single | null`；双击会把挂起的单击状态清空，
+  **所以一次双击只会跑双击动作，不会先跑一次单击**。`dblclick` 仅 `preventDefault()`，不另跑一套。
+- 动作 class 统一挂在 **`#pet`（4 套形象的共用容器）** 上（`pet-act-*`），由 `createActionRunner()`
+  加上后按动作时长自动摘除；连点时先清掉上一个动作再挂新的，**不叠加**。
+- 所有动作只是页面内的 CSS transform 动画：**不改窗口位置 / 尺寸，不调 focus / show，不抢焦点**。
 
 ---
 
@@ -83,17 +101,18 @@ mir-pet/
 ├── src/
 │   ├── main.js         activate(ctx)：建窗 / 托盘 / 拖拽 / 生命周期；含可单测的纯函数构造器
 │   ├── state.js        纯函数状态机（无 electron 依赖）
+│   ├── interaction.js  纯函数：单击/双击判定 + 动作池 + 动作播放器（#pet 加/摘 class）
 │   ├── geometry.js     纯函数：默认位置 / 越界校验 / 命中检测 / 拖拽换算
-│   ├── preload.mjs     ESM preload：白名单订阅广播 + 只读 invoke + 跑状态机 + 上报指针
-│   └── pet.html        宠物页面（内联 SVG + CSS keyframes）
-├── test/pet.test.mjs   node:test（50 个用例）
+│   ├── preload.mjs     ESM preload：白名单订阅广播 + 只读 invoke + 跑状态机 + 上报指针 + 暴露点击交互
+│   └── pet.html        宠物页面（内联 SVG + CSS keyframes + 点击交互接线）
+├── test/pet.test.mjs   node:test（65 个用例）
 ├── README.md
 └── .gitignore
 ```
 
 ```bash
 npm run check   # node --check 所有 js（含 main-main.js / preload.mjs / test）
-npm test        # node --test，50 用例
+npm test        # node --test，65 用例
 ```
 
 ---
@@ -156,7 +175,7 @@ npm test        # node --test，50 用例
   若在拖拽中被系统夺走鼠标（如 Mission Control），主进程的 `dragTimer` 会在下一拍发现窗口已失焦并停止拖拽。
 - `main-main.js` 用动态 import 给 `src/main.js` 破了缓存，但 `src/state.js` / `src/geometry.js`
   仍会命中 Node 模块缓存；**切换历史版本后如需彻底生效，请禁用再启用一次插件**（或重启 MIR）。
-- `assistant:toast` 只在 4 秒内占据气泡；气泡的常驻显示靠单击切换，没有历史消息列表。
+- `assistant:toast` 只在 4 秒内占据气泡；气泡没有历史消息列表，切换形象提示 / 双击动作气泡也共用同一个入口并到点自动收回。
 
 ---
 

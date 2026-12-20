@@ -24,6 +24,12 @@ import {
   createModel,
   derivePetState
 } from './state.js'
+import {
+  CLICK_WINDOW_MS,
+  createActionRunner,
+  resolveClickIntent,
+  settleClickIntent
+} from './interaction.js'
 
 /** 允许订阅的 MIR 全窗口广播通道（白名单，其它一律忽略）。 */
 const BROADCAST_CHANNELS = [
@@ -48,6 +54,14 @@ const PET_CHANNELS = {
 
 let model = createModel(Date.now())
 let currentState = derivePetState(model, Date.now())
+
+/**
+ * 点击动作播放器：复用 src/interaction.js 的纯逻辑（同一语义只有一处实现），
+ * 动作 class 挂在 #pet（4 套形象共用的容器）上 → cloud / cat / fox / bot 都能播。
+ */
+const actionRunner = createActionRunner({
+  getTarget: () => (typeof document !== 'undefined' ? document.getElementById('pet') : null)
+})
 let currentSkin = 'cloud'
 const stateListeners = new Set()
 const skinListeners = new Set()
@@ -153,6 +167,18 @@ contextBridge.exposeInMainWorld('mirPet', {
   selectSkin: (skin) => ipcRenderer.send(PET_CHANNELS.skin, skin),
   /** 重新拉一次只读快照（页面按需调用） */
   refresh: loadSnapshot,
+  /* ---------- 点击交互（纯函数在 src/interaction.js，页面只负责接线） ---------- */
+  /** 单击判定窗口（ms） */
+  clickWindowMs: CLICK_WINDOW_MS,
+  /** 收到一次左键点击：返回 { intent: 'pending' | 'double', delayMs, state } */
+  resolveClickIntent: (state, now) =>
+    resolveClickIntent(state, typeof now === 'number' ? now : Date.now(), CLICK_WINDOW_MS),
+  /** 单击窗口到期结算：返回 { intent: 'single' | null, state } */
+  settleClickIntent: (state) => settleClickIntent(state),
+  /** 播放动作（'single' | 'double'）：返回 { id, label, className, durationMs, bubble?, tipMs? } */
+  playAction: (intent) => actionRunner.play(intent === 'double' ? 'double' : intent === 'single' ? 'single' : null),
+  /** 立刻停止当前动作（class 摘掉 + 清定时器） */
+  clearAction: () => actionRunner.clear(),
   /** 指针是否停在宠物身体上 */
   reportPointer: (onPet) => ipcRenderer.send(PET_CHANNELS.pointer, onPet === true),
   /** 宠物身体命中盒（页面坐标） */
@@ -166,6 +192,7 @@ export const __internals = {
   BROADCAST_CHANNELS,
   SNAPSHOT_CHANNELS,
   PET_CHANNELS,
+  actionRunner,
   getModel: () => model,
   getState: () => currentState,
   applyPermissions: (permissions) => {

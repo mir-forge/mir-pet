@@ -36,6 +36,18 @@ import {
   resolveInitialPosition
 } from '../src/geometry.js'
 import {
+  ACTION_CLASSES,
+  ACTION_CLASS_PREFIX,
+  CLICK_WINDOW_MS,
+  DOUBLE_ACTIONS,
+  SINGLE_ACTIONS,
+  createActionRunner,
+  createClickState,
+  pickAction,
+  resolveClickIntent,
+  settleClickIntent
+} from '../src/interaction.js'
+import {
   DEFAULT_SKIN,
   PET_CHANNELS,
   PET_SKINS,
@@ -667,6 +679,182 @@ test('托盘图标：内联 PNG data URL（不引外部文件、不含本机路�
 })
 
 /* -------------------------------------------------------------------------- */
+/* 点击交互：单击 / 双击判定（纯函数）                                         */
+/* -------------------------------------------------------------------------- */
+
+test('点击判定：窗口内只点一次 → pending，窗口到期结算为 single', () => {
+  const first = resolveClickIntent(createClickState(), 1000)
+  assert.equal(first.intent, 'pending')
+  assert.equal(first.delayMs, CLICK_WINDOW_MS)
+  assert.deepEqual(first.state, { pendingAt: 1000 })
+
+  const settled = settleClickIntent(first.state)
+  assert.equal(settled.intent, 'single')
+  assert.equal(settled.state.pendingAt, null)
+
+  // 结算之后不会重复触发，也不会再结算出第二个动作
+  assert.equal(settleClickIntent(settled.state).intent, null)
+  assert.equal(settleClickIntent(null).intent, null)
+})
+
+test('点击判定：窗口内连点两次 → double，且绝不触发 single', () => {
+  const first = resolveClickIntent(createClickState(), 1000)
+  const second = resolveClickIntent(first.state, 1000 + CLICK_WINDOW_MS - 1)
+  assert.equal(second.intent, 'double')
+  assert.equal(second.delayMs, 0)
+  assert.equal(second.state.pendingAt, null)
+
+  // 双击已把挂起的单击清掉 → 即使旧的单击定时器再到点也结算不出 single
+  assert.equal(settleClickIntent(second.state).intent, null)
+})
+
+test('点击判定：边界 —— 恰好落在窗口边缘算双击，超出 1ms 算新的单击', () => {
+  const first = resolveClickIntent(createClickState(), 1000)
+  assert.equal(resolveClickIntent(first.state, 1000 + CLICK_WINDOW_MS).intent, 'double')
+
+  const late = resolveClickIntent(first.state, 1000 + CLICK_WINDOW_MS + 1)
+  assert.equal(late.intent, 'pending')
+  assert.deepEqual(late.state, { pendingAt: 1000 + CLICK_WINDOW_MS + 1 })
+})
+
+test('点击判定：连续多次点击的边界（双击后归零重开、脏状态也能兜住）', () => {
+  // 单击（等窗口过去结算掉）
+  let r = resolveClickIntent(createClickState(), 0)
+  assert.equal(settleClickIntent(r.state).intent, 'single')
+
+  // 100 / 200 连点 → double
+  r = resolveClickIntent(createClickState(), 100)
+  const dbl = resolveClickIntent(r.state, 200)
+  assert.equal(dbl.intent, 'double')
+  assert.equal(settleClickIntent(dbl.state).intent, null)
+
+  // 双击之后的第三次点击重新开一个窗口 → single
+  const third = resolveClickIntent(dbl.state, 260)
+  assert.equal(third.intent, 'pending')
+  assert.equal(settleClickIntent(third.state).intent, 'single')
+
+  // 缺参 / 脏数据不报错：回退成一次新的 pending
+  assert.equal(resolveClickIntent(null, 500).intent, 'pending')
+  assert.deepEqual(resolveClickIntent(null, 500).state, { pendingAt: 500 })
+  assert.deepEqual(resolveClickIntent(createClickState(), 0).state, { pendingAt: 0 })
+})
+
+test('点击判定：纯函数不改入参（状态总是返回新对象）', () => {
+  const state = createClickState()
+  const frozen = JSON.stringify(state)
+  resolveClickIntent(state, 1000)
+  settleClickIntent(state)
+  assert.equal(JSON.stringify(state), frozen)
+  const pending = { pendingAt: 1000 }
+  const r = resolveClickIntent(pending, 1100)
+  assert.equal(r.intent, 'double')
+  assert.equal(pending.pendingAt, 1000, '不得就地修改传入的点击状态')
+})
+
+test('动作池：单击 3 个轻量动作（300~500ms）、双击更明显且带气泡，类名不重名', () => {
+  assert.equal(CLICK_WINDOW_MS, 280)
+  assert.ok(CLICK_WINDOW_MS >= 250 && CLICK_WINDOW_MS <= 300, '单击窗口应在 250~300ms')
+  assert.equal(SINGLE_ACTIONS.length, 3)
+
+  for (const action of SINGLE_ACTIONS) {
+    assert.equal(action.className, ACTION_CLASS_PREFIX + action.id)
+    assert.ok(action.durationMs >= 300 && action.durationMs <= 500, `单击动作 ${action.id} 时长应在 300~500ms`)
+    assert.ok(!action.bubble, '单击动作不冒气泡')
+  }
+
+  assert.ok(DOUBLE_ACTIONS.length >= 2)
+  for (const action of DOUBLE_ACTIONS) {
+    assert.equal(action.className, ACTION_CLASS_PREFIX + action.id)
+    assert.ok(action.durationMs > 500, '双击动作应比单击更明显（更长）')
+    assert.ok(typeof action.bubble === 'string' && action.bubble.length > 0 && action.bubble.length <= 8)
+    assert.ok(action.tipMs >= 1000 && action.tipMs <= 1800, '气泡应在 1.8s 内自动收回')
+  }
+
+  const singleIds = new Set(SINGLE_ACTIONS.map((a) => a.id))
+  for (const action of DOUBLE_ACTIONS) assert.ok(!singleIds.has(action.id), '双击动作不得与单击重名')
+  assert.equal(new Set(ACTION_CLASSES).size, ACTION_CLASSES.length)
+})
+
+test('pickAction：随机挑一个，rng 可注入（0 → 第一个，接近 1 → 最后一个）', () => {
+  assert.equal(pickAction('single', () => 0).id, SINGLE_ACTIONS[0].id)
+  assert.equal(pickAction('single', () => 0.999999).id, SINGLE_ACTIONS[SINGLE_ACTIONS.length - 1].id)
+  assert.equal(
+    pickAction('double', () => 0.5).id,
+    DOUBLE_ACTIONS[Math.floor(0.5 * DOUBLE_ACTIONS.length)].id
+  )
+  // rng 越界 / 脏值也不能越池
+  assert.equal(pickAction('single', () => -3).id, SINGLE_ACTIONS[0].id)
+  assert.equal(pickAction('single', () => 9).id, SINGLE_ACTIONS[SINGLE_ACTIONS.length - 1].id)
+  assert.equal(pickAction('single', () => NaN).id, SINGLE_ACTIONS[0].id)
+  // 未知 intent 不抛错，返回 null
+  assert.equal(pickAction('nope'), null)
+  assert.equal(pickAction(null), null)
+  assert.equal(pickAction(undefined), null)
+})
+
+test('动作 class 应用后会被清除（到点摘掉 / 不叠加 / clear 兜底）', () => {
+  const classes = new Set()
+  const target = {
+    classList: {
+      add: (cls) => classes.add(cls),
+      remove: (cls) => classes.delete(cls),
+      contains: (cls) => classes.has(cls)
+    }
+  }
+  const timers = new Map()
+  let seq = 0
+  const runner = createActionRunner({
+    getTarget: () => target,
+    setTimer: (fn, ms) => {
+      const id = ++seq
+      timers.set(id, {
+        ms,
+        // 模拟真定时器：到时先出队再执行
+        fire: () => {
+          timers.delete(id)
+          fn()
+        }
+      })
+      return id
+    },
+    clearTimer: (id) => {
+      timers.delete(id)
+    },
+    random: () => 0
+  })
+
+  // 1) 播一次：class 挂上去，定时器按动作时长登记
+  const first = runner.play('single')
+  assert.equal(first.className, SINGLE_ACTIONS[0].className)
+  assert.equal(classes.has(first.className), true, '动作 class 应已应用')
+  assert.equal(timers.size, 1)
+  assert.equal([...timers.values()][0].ms, first.durationMs)
+  assert.equal(runner.isPlaying(), true)
+
+  // 2) 定时器到点：class 被摘掉，不再有当前动作
+  ;[...timers.values()][0].fire()
+  assert.equal(classes.has(first.className), false, '动作 class 到期必须被清除')
+  assert.equal(runner.isPlaying(), false)
+  assert.equal(runner.current(), null)
+  assert.equal(classes.size, 0)
+
+  // 3) 连续触发不叠加：旧的先被清掉，且旧定时器不会误伤新动作
+  const a = runner.play('single')
+  const b = runner.play('double')
+  assert.equal(classes.has(a.className), false, '上一个动作的 class 必须被清掉')
+  assert.equal(classes.has(b.className), true)
+  assert.equal(classes.size, 1)
+  assert.equal(timers.size, 1, '只剩新动作的定时器')
+
+  // 4) clear() 兜底立刻清除
+  runner.clear()
+  assert.equal(classes.size, 0)
+  assert.equal(timers.size, 0)
+  assert.equal(runner.play('nope'), null)
+  assert.equal(classes.size, 0)
+})
+
+/* -------------------------------------------------------------------------- */
 /* 源码契约：preload 白名单 / pet.html 状态样式 / 无副作用通道                 */
 /* -------------------------------------------------------------------------- */
 
@@ -735,8 +923,41 @@ test('pet.html 为 8 种状态和 4 套形象都写了样式规则，且不含�
 test('plugin.json 清单字段齐备（无 build，源码即产物）', () => {
   assert.equal(manifest.id, 'mir-pet')
   assert.equal(manifest.name, 'Pet')
-  assert.equal(manifest.version, '0.2.1')
+  assert.equal(manifest.version, '0.2.2')
   assert.equal(manifest.mainMain, 'main-main.js')
   assert.equal(manifest.engines.mir, '>=0.3.33')
   assert.equal(manifest.main, undefined, '不声明 main（渲染层入口），避免触发不必要的 build')
+
+  // package.json 与 plugin.json 版本必须一致
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+  assert.equal(pkg.version, manifest.version)
+})
+
+test('画像动作：pet.html 为每个动作 class 写了 CSS，且都挂在共用容器 #pet 上（4 套形象通用）', () => {
+  for (const action of [...SINGLE_ACTIONS, ...DOUBLE_ACTIONS]) {
+    assert.ok(petHtml.includes(`#pet.${action.className}`), `pet.html 缺少动作样式 #pet.${action.className}`)
+  }
+  // 关键是 #pet（所有 .skin 的共用父容器），不是某个单一形象
+  assert.ok(petHtml.includes('<svg id="pet"'), '动作必须作用在共用容器 #pet 上')
+  // 眨眼动作靠 .eyes-open → 4 套形象都有这个 class
+  assert.equal((petHtml.match(/class="eyes-open"/g) || []).length, PET_SKINS.length, '4 套形象都要有 .eyes-open 才能眨眼')
+})
+
+test('点击交互接线：pet.html 调 preload 暴露的共享纯函数，double 与 single 互斥，无常驻气泡', () => {
+  assert.ok(petHtml.includes('api.resolveClickIntent'), 'pet.html 必须用共享判定函数 resolveClickIntent')
+  assert.ok(petHtml.includes('api.settleClickIntent'), 'pet.html 必须用共享结算函数 settleClickIntent')
+  assert.ok(petHtml.includes('api.playAction'), 'pet.html 必须由 preload 的 actionRunner 播动作')
+  assert.ok(!petHtml.includes('bubblePinned'), '常驻气泡（bubblePinned）必须去掉，气泡统一定时自动收回')
+  // 页面自己不许再写一套“连点两次”的判定
+  assert.ok(!/dblclick[\s\S]{0,200}runAction\(/.test(petHtml), 'dblclick 不得再单独触发一套动作')
+  // 右键循环形象仍在
+  assert.ok(petHtml.includes("window.addEventListener('contextmenu'") && petHtml.includes('cycleSkin()'))
+})
+
+test('preload：点击判定/动作播放复用 src/interaction.js（同一语义只有一处实现）', () => {
+  assert.ok(preloadSource.includes("from './interaction.js'"), 'preload 必须 import interaction.js')
+  assert.ok(preloadSource.includes('resolveClickIntent'))
+  assert.ok(preloadSource.includes('settleClickIntent'))
+  assert.ok(preloadSource.includes('createActionRunner'))
+  assert.ok(preloadSource.includes("getElementById('pet')"), '动作目标必须是共用容器 #pet')
 })

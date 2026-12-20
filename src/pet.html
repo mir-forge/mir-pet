@@ -118,6 +118,7 @@
         width: 126px;
         height: 126px;
         transform: translateX(-50%);
+        transform-origin: 50% 80%;
         overflow: visible;
       }
       /* 只有标了 data-hit 的图元参与命中检测（其余一律不挡鼠标） */
@@ -397,6 +398,114 @@
       }
       #root:not(.dragging) #pet {
         cursor: grab;
+      }
+
+      /* ---------- 点击交互动作（挂在共用容器 #pet 上，4 套形象通用） ----------
+         类名与 src/interaction.js 的 SINGLE_ACTIONS / DOUBLE_ACTIONS 一一对应；
+         #pet 自身用 translateX(-50%) 居中，所以每个关键帧都要带上它。 */
+      @keyframes petHop {
+        0% {
+          transform: translateX(-50%) translateY(0) scale(1, 1);
+        }
+        32% {
+          transform: translateX(-50%) translateY(-14px) scale(0.98, 1.04);
+        }
+        68% {
+          transform: translateX(-50%) translateY(1px) scale(1.03, 0.97);
+        }
+        100% {
+          transform: translateX(-50%) translateY(0) scale(1, 1);
+        }
+      }
+      @keyframes petWiggle {
+        0%,
+        100% {
+          transform: translateX(-50%) rotate(0deg);
+        }
+        18% {
+          transform: translateX(-50%) rotate(-8deg);
+        }
+        42% {
+          transform: translateX(-50%) rotate(7deg);
+        }
+        66% {
+          transform: translateX(-50%) rotate(-5deg);
+        }
+        84% {
+          transform: translateX(-50%) rotate(3deg);
+        }
+      }
+      @keyframes petBlinkSquish {
+        0%,
+        100% {
+          transform: translateX(-50%) scale(1, 1);
+        }
+        45% {
+          transform: translateX(-50%) scale(1.02, 0.97);
+        }
+      }
+      @keyframes petEyesBlink {
+        0%,
+        100% {
+          transform: scaleY(1);
+        }
+        40% {
+          transform: scaleY(0.12);
+        }
+        72% {
+          transform: scaleY(1.02);
+        }
+      }
+      @keyframes petSpin {
+        0% {
+          transform: translateX(-50%) rotate(0deg) scale(1);
+        }
+        50% {
+          transform: translateX(-50%) rotate(180deg) scale(1.06);
+        }
+        100% {
+          transform: translateX(-50%) rotate(360deg) scale(1);
+        }
+      }
+      @keyframes petDoubleHop {
+        0%,
+        100% {
+          transform: translateX(-50%) translateY(0) scale(1, 1);
+        }
+        18% {
+          transform: translateX(-50%) translateY(-15px) scale(0.98, 1.05);
+        }
+        36% {
+          transform: translateX(-50%) translateY(0) scale(1.03, 0.96);
+        }
+        56% {
+          transform: translateX(-50%) translateY(-11px) scale(0.99, 1.04);
+        }
+        74% {
+          transform: translateX(-50%) translateY(0) scale(1.02, 0.98);
+        }
+      }
+
+      /* 单击：轻量小动作（300~500ms） */
+      #pet.pet-act-hop {
+        animation: petHop 420ms cubic-bezier(0.3, 0.9, 0.4, 1) both;
+      }
+      #pet.pet-act-wiggle {
+        animation: petWiggle 460ms ease-in-out both;
+      }
+      #pet.pet-act-blink {
+        animation: petBlinkSquish 340ms ease-in-out both;
+      }
+      #pet.pet-act-blink .eyes-open {
+        animation: petEyesBlink 340ms ease-in-out both;
+      }
+
+      /* 双击：更明显的动作 */
+      #pet.pet-act-spin {
+        animation: petSpin 620ms cubic-bezier(0.36, 0.66, 0.3, 1) both;
+      }
+      #pet.pet-act-double-hop {
+        animation: petDoubleHop 600ms cubic-bezier(0.3, 0.9, 0.4, 1) both;
       }
     </style>
   </head>
@@ -823,19 +932,28 @@
 
         var state = { key: 'idle', label: '待机', detail: '', bubble: '待机', toast: '' }
         var currentSkin = 'cloud'
-        var bubblePinned = false
         var toastUntil = 0
-        var skinTipText = ''
-        var skinTipUntil = 0
+        /* 短提示只有一个入口（切换形象提示 / 双击动作气泡）：到点自动收回，不常驻、不打架 */
+        var tipText = ''
+        var tipUntil = 0
         var dragging = false
         var downAt = null
+        /* 点击/双击判定状态（纯函数在 src/interaction.js，preload 通过 api 暴露） */
+        var clickState = { pendingAt: null }
+        var clickTimer = null
 
         function now() {
           return Date.now()
         }
 
         function bubbleVisible() {
-          return bubblePinned || now() < toastUntil || now() < skinTipUntil
+          return now() < tipUntil || now() < toastUntil
+        }
+
+        function setTip(text, holdMs) {
+          tipText = text || ''
+          tipUntil = tipText ? now() + (holdMs > 0 ? holdMs : 1800) : 0
+          render()
         }
 
         function skinLabel(id) {
@@ -864,16 +982,14 @@
           }
           var next = SKINS[(idx + 1) % SKINS.length].id
           applySkin(next)
-          skinTipText = '已切换：' + skinLabel(next)
-          skinTipUntil = now() + 1800
-          render()
+          setTip('已切换：' + skinLabel(next), 1800)
           if (api && typeof api.selectSkin === 'function') api.selectSkin(next)
         }
 
         function render() {
           root.dataset.state = state.key || 'idle'
           var text = ''
-          if (skinTipText && now() < skinTipUntil) text = skinTipText
+          if (tipText && now() < tipUntil) text = tipText
           else if (state.toast && now() < toastUntil) text = state.toast
           else text = state.bubble || state.label || ''
           bubble.textContent = text
@@ -914,6 +1030,48 @@
           })
         }
 
+        /* ---------- 左键点击：单击动作 / 双击动作（延迟窗口判定，先后互斥） ---------- */
+        function canPlayAction() {
+          return (
+            !!api &&
+            typeof api.resolveClickIntent === 'function' &&
+            typeof api.settleClickIntent === 'function' &&
+            typeof api.playAction === 'function'
+          )
+        }
+
+        function runAction(intent) {
+          if (!api || typeof api.playAction !== 'function') return
+          var action = api.playAction(intent)
+          if (action && action.bubble) setTip(action.bubble, action.tipMs > 0 ? action.tipMs : 1500)
+        }
+
+        function cancelClickTimer() {
+          if (clickTimer) {
+            clearTimeout(clickTimer)
+            clickTimer = null
+          }
+        }
+
+        function handlePetClick() {
+          if (!canPlayAction()) return
+          var result = api.resolveClickIntent(clickState, now())
+          clickState = result && result.state ? result.state : { pendingAt: null }
+          cancelClickTimer()
+          if (result && result.intent === 'double') {
+            // 双击：单击定时器已取消 + clickState 已清空 → 不可能再结算出 single
+            runAction('double')
+            return
+          }
+          var delay = result && result.delayMs > 0 ? result.delayMs : 280
+          clickTimer = setTimeout(function () {
+            clickTimer = null
+            var settled = api.settleClickIntent(clickState)
+            clickState = settled && settled.state ? settled.state : { pendingAt: null }
+            if (settled && settled.intent === 'single') runAction('single')
+          }, delay)
+        }
+
         /* ---------- 指针 / 拖拽 / 点击 / 右键切换形象 ---------- */
         window.addEventListener('mousemove', function (event) {
           if (dragging) return
@@ -945,13 +1103,8 @@
             if (api) api.dragEnd()
             return
           }
-          // 单击：显示 / 隐藏气泡
-          bubblePinned = !bubblePinned
-          if (!bubblePinned) {
-            toastUntil = 0
-            skinTipUntil = 0
-          }
-          render()
+          // 非拖拽的左键抬起 = 一次点击：交给判定（单击/双击互斥）
+          handlePetClick()
         })
 
         window.addEventListener('mouseleave', function () {
@@ -962,6 +1115,11 @@
         window.addEventListener('contextmenu', function (event) {
           event.preventDefault()
           if (hitsPet(event.clientX, event.clientY)) cycleSkin()
+        })
+
+        // dblclick 只做辅助信号：吞掉默认行为，不再单独跑一套动作（双击动作已由上面的点击判定完成）
+        window.addEventListener('dblclick', function (event) {
+          event.preventDefault()
         })
 
         window.addEventListener('resize', reportHitBox)
