@@ -933,7 +933,7 @@ test('plugin.json 清单字段齐备（无 build，源码即产物）', () => {
   assert.equal(pkg.version, manifest.version)
 })
 
-test('画像动作：pet.html 为每个动作 class 写了 CSS，且都挂在共用容器 #pet 上（4 套形象通用）', () => {
+test('形象动作：pet.html 为每个动作 class 写了 CSS，且都挂在共用容器 #pet 上（4 套形象通用）', () => {
   for (const action of [...SINGLE_ACTIONS, ...DOUBLE_ACTIONS]) {
     assert.ok(petHtml.includes(`#pet.${action.className}`), `pet.html 缺少动作样式 #pet.${action.className}`)
   }
