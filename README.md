@@ -34,7 +34,7 @@ git clone https://github.com/lihaiyang/mir-pet.git \
 | 优先级 | 状态 | 触发条件 | 视觉 | 气泡文案 |
 | --- | --- | --- | --- | --- |
 | 1 | `waiting_permission` | `acp:get-permissions` 挂起请求 > 0；或任一 monitor `runState==='waiting_permission'`；或任一 task `status==='blocked'` 且（`waitingOn==='user'` 或 `attention != null`） | 琥珀色光晕 + 举小牌子「批准?」+ 轻微跳动 | 提问内容 / 权限工具标题 |
-| 2 | `error` | 任一 monitor `runState==='error'`；或 task `status==='failed'`；或 `outbox.failed > 0` | 红色光晕 + 抖动 + 红叉眼 | 失败信息 / 「发件失败 N」 |
+| 2 | `error` | 任一 monitor `runState==='error'`；或 task `status==='failed'`；或**新增**发件失败（`outbox.failed` 比首次快照记下的基线更多，仅短时 4s） | 红色光晕 + 抖动 + 红叉眼 | 失败信息 / 「发件失败 N」 |
 | 3 | `retrying` | 任一 monitor `runState==='retrying'` | 琥珀色抖动 + 齿轮慢转 | `标题 2/5`（`retryInfo.attempt/maxAttempts`） |
 | 4 | `working` | 有 task `status==='working'`；或有 `role==='worker'` 的 entry `runState==='running'` | 蓝色 + 旋转小齿轮 + 忙碌起伏 | 任务 goal 前 40 字 / Worker 标题 |
 | 5 | `thinking` | `role==='assistant-main'` 的 entry `runState==='running'` | 靛色呼吸 + 思考泡泡 | 会话标题 / 当前工具 |
@@ -45,6 +45,7 @@ git clone https://github.com/lihaiyang/mir-pet.git \
 补充：
 
 - `acp:unread` 只保存进模型，不参与状态判定。
+- **`outbox.failed` 是累计值**（MIR 的 `outbox.summary()` 统计所有历史 failed 条目，`prune()` 只清 delivered，数字永不回落）：所以首次快照只把它记作基线（`model.outboxFailedBaseline`），只有相对基线**新增**失败才在 4s 窗口内（`model.outboxErrorUntil`）闪一下 error，避免历史失败把宠物永久钉在红叉眼。
 - `assistant:toast` 的 `text` 会**自动**把气泡顶出来 4 秒（优先级高于状态文案）；过期后气泡回到「单击才显示」。
 - 单击宠物身体（非拖拽）= 显示 / 隐藏气泡；气泡无边框、轻量纯文字，最多显示 40~60 字。
 

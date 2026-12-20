@@ -82,6 +82,14 @@ export function createModel(now = 0) {
     /** 完成庆祝的截止时间（0 表示没有） */
     doneUntil: 0,
     doneText: '',
+    /**
+     * outbox 历史失败基线（null = 还没收到过快照）。
+     * MIR 的 outbox.summary().failed 统计的是**有史以来**所有 failed 条目（prune 只清 delivered），
+     * 恒 > 0；所以首次快照只把它记成基线，只有「比基线更多」的新失败才算 error。
+     */
+    outboxFailedBaseline: null,
+    /** 新增发件失败后的短时 error 截止时间（0 = 没有） */
+    outboxErrorUntil: 0,
     toast: null,
     unread: null
   }
@@ -171,11 +179,18 @@ export function applyTasks(model, snapshot, now = 0) {
     if (stamp > latestTouch) latestTouch = stamp
   }
 
+  const nextOutbox = normalizeOutbox(snapshot.outbox)
+  const baseline =
+    model.outboxFailedBaseline == null ? nextOutbox.failed : model.outboxFailedBaseline
+  const hasNewFailure = nextOutbox.failed > baseline
+
   return {
     ...model,
     tasks,
     taskStatusById: nextStatus,
-    outbox: normalizeOutbox(snapshot.outbox),
+    outbox: nextOutbox,
+    outboxFailedBaseline: hasNewFailure ? nextOutbox.failed : baseline,
+    outboxErrorUntil: hasNewFailure ? now + DONE_HOLD_MS : toNumber(model.outboxErrorUntil, 0),
     lastActivityAt: bumpActivity(model, latestTouch),
     doneUntil: completedText ? now + DONE_HOLD_MS : model.doneUntil,
     doneText: completedText || model.doneText
@@ -315,15 +330,16 @@ export function derivePetState(model, now = 0) {
     return build(PET_STATE.WAITING_PERMISSION, detail, { pendingPermissions: permissions.length })
   }
 
-  // 2) 出错
+  // 2) 出错（outbox 只在「相对基线新增失败」的短时窗口内算 error）
+  const outboxError = toNumber(m.outboxErrorUntil, 0) > now
   const errorMonitor = monitors.find((entry) => entry.runState === 'error')
   const failedTask = tasks.find((task) => task.status === 'failed')
-  if (errorMonitor || failedTask || outbox.failed > 0) {
+  if (errorMonitor || failedTask || outboxError) {
     const detail =
       (failedTask && (failedTask.failure?.message || failedTask.goal)) ||
       (errorMonitor && (errorMonitor.error || errorMonitor.title)) ||
-      (outbox.failed > 0 ? `发件失败 ${outbox.failed}` : '')
-    return build(PET_STATE.ERROR, detail, { failedOutbox: outbox.failed })
+      (outboxError ? `发件失败 ${outbox.failed}` : '')
+    return build(PET_STATE.ERROR, detail, { failedOutbox: outboxError ? outbox.failed : 0 })
   }
 
   // 3) 重试中

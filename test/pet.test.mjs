@@ -169,7 +169,7 @@ test('blocked 但既非 waitingOn=user 也没有 attention → 不算等待批�
   assert.equal(derivePetState(model, NOW).key, PET_STATE.IDLE)
 })
 
-test('error：monitor runState=error / task failed / outbox.failed>0', () => {
+test('error：monitor runState=error / task failed', () => {
   const byMonitor = applyMonitor(modelAt(), [monitorEntry({ runState: 'error', error: '连接中断' })])
   const s1 = derivePetState(byMonitor, NOW)
   assert.equal(s1.key, PET_STATE.ERROR)
@@ -182,16 +182,78 @@ test('error：monitor runState=error / task failed / outbox.failed>0', () => {
   )
   assert.equal(derivePetState(byTask, NOW).key, PET_STATE.ERROR)
   assert.equal(derivePetState(byTask, NOW).detail, '派发失败')
+})
 
-  const byOutbox = applyTasks(
+test('error：outbox 历史失败（首次快照的基线）不产生 error', () => {
+  // MIR 的 outbox.summary().failed 是累计值（prune 只清 delivered），首次快照只记基线
+  const model = applyTasks(
+    modelAt(),
+    snapshot({ outbox: { pending: 0, failed: 24, delivered: 63, total: 87 } }),
+    NOW
+  )
+  assert.equal(model.outboxFailedBaseline, 24)
+  assert.equal(model.outboxErrorUntil, 0)
+  const s = derivePetState(model, NOW)
+  assert.equal(s.key, PET_STATE.IDLE)
+  assert.equal(s.detail, '')
+  assert.equal(s.failedOutbox, undefined)
+
+  // 后续同值/更小值快照也不该触发 error
+  const again = applyTasks(
+    model,
+    snapshot({ outbox: { pending: 0, failed: 24, delivered: 64, total: 88 } }),
+    NOW + 1000
+  )
+  assert.equal(derivePetState(again, NOW + 1000).key, PET_STATE.IDLE)
+})
+
+test('error：相对基线新增的发件失败短时进入 error，超过 DONE_HOLD_MS 自动回落', () => {
+  const base = applyTasks(
     modelAt(),
     snapshot({ outbox: { pending: 0, failed: 2, delivered: 5, total: 7 } }),
     NOW
   )
-  const s3 = derivePetState(byOutbox, NOW)
-  assert.equal(s3.key, PET_STATE.ERROR)
-  assert.equal(s3.failedOutbox, 2)
-  assert.equal(s3.detail, '发件失败 2')
+  assert.equal(derivePetState(base, NOW).key, PET_STATE.IDLE)
+
+  const bumped = applyTasks(
+    base,
+    snapshot({ outbox: { pending: 0, failed: 3, delivered: 5, total: 8 } }),
+    NOW + 1000
+  )
+  const s = derivePetState(bumped, NOW + 1000)
+  assert.equal(s.key, PET_STATE.ERROR)
+  assert.equal(s.detail, '发件失败 3')
+  assert.equal(s.failedOutbox, 3)
+  assert.equal(bumped.outboxErrorUntil, NOW + 1000 + DONE_HOLD_MS)
+
+  // 窗口内仍是 error，过了 DONE_HOLD_MS 自动回落
+  assert.equal(derivePetState(bumped, NOW + 1000 + DONE_HOLD_MS - 1).key, PET_STATE.ERROR)
+  assert.equal(derivePetState(bumped, NOW + 1000 + DONE_HOLD_MS).key, PET_STATE.IDLE)
+})
+
+test('error：基线上移后再无新失败 → 不再 error', () => {
+  const base = applyTasks(
+    modelAt(),
+    snapshot({ outbox: { pending: 0, failed: 24, delivered: 10, total: 34 } }),
+    NOW
+  )
+  const bumped = applyTasks(
+    base,
+    snapshot({ outbox: { pending: 0, failed: 25, delivered: 10, total: 35 } }),
+    NOW + 500
+  )
+  assert.equal(bumped.outboxFailedBaseline, 25)
+  assert.equal(derivePetState(bumped, NOW + 500).key, PET_STATE.ERROR)
+
+  // 庆祝窗口过后（下一次 tasks 快照仍是 25）不再 error，且基线保持 25
+  const same = applyTasks(
+    bumped,
+    snapshot({ outbox: { pending: 0, failed: 25, delivered: 12, total: 37 } }),
+    NOW + 500 + DONE_HOLD_MS
+  )
+  assert.equal(same.outboxFailedBaseline, 25)
+  assert.equal(same.outboxErrorUntil, bumped.outboxErrorUntil)
+  assert.equal(derivePetState(same, NOW + 500 + DONE_HOLD_MS).key, PET_STATE.IDLE)
 })
 
 test('retrying：monitor runState=retrying，气泡带 attempt/maxAttempts', () => {
@@ -673,7 +735,7 @@ test('pet.html 为 8 种状态和 4 套形象都写了样式规则，且不含�
 test('plugin.json 清单字段齐备（无 build，源码即产物）', () => {
   assert.equal(manifest.id, 'mir-pet')
   assert.equal(manifest.name, 'Pet')
-  assert.equal(manifest.version, '0.2.0')
+  assert.equal(manifest.version, '0.2.1')
   assert.equal(manifest.mainMain, 'main-main.js')
   assert.equal(manifest.engines.mir, '>=0.3.33')
   assert.equal(manifest.main, undefined, '不声明 main（渲染层入口），避免触发不必要的 build')

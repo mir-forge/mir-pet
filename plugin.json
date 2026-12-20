@@ -1,7 +1,7 @@
 {
   "id": "mir-pet",
   "name": "Pet",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "MIR 桌面宠物：透明置顶小精灵，实时反映等待批准 / 干活 / 思考 / 出错 / 完成等 Agent 状态，支持点击穿透与拖拽。",
   "author": "MIR Community",
   "mainMain": "main-main.js",
