@@ -58,7 +58,9 @@ git clone https://github.com/lihaiyang/mir-pet.git \
 | 鼠标移到宠物身体上 | 页面 `elementFromPoint` 命中 `data-hit` 图元 → IPC 关掉穿透，可以点它 |
 | 按住宠物拖动 | 主进程按 `screen.getCursorScreenPoint()` 手动 `setPosition`（比 `-webkit-app-region: drag` 更适合穿透场景），松手后位置存 `ctx.store('pos')` |
 | 单击宠物 | 显示 / 隐藏气泡 |
+| 右键点击宠物 | 循环切换 4 套形象（气泡短提示当前形象名），自动记住选择 |
 | 托盘 → 显示/隐藏宠物 | `hide()` / `showInactive()` |
+| 托盘 → 切换形象 | 在「云朵星尘精灵 / 赛博软萌小猫 / 暖色系小狐狸 / 胶囊 OLED 机器人」间单选切换，存 `ctx.store('skin')` |
 | 托盘 → 置顶（勾选） | `setAlwaysOnTop(checked, 'screen-saver')` |
 | 托盘 → 点击穿透（勾选，默认开） | 关掉后整窗可点（调试/命中异常时兜底） |
 | 托盘 → 回到默认位置 | 回主屏右下角（24px 边距） |

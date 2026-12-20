@@ -42,12 +42,15 @@ const PET_CHANNELS = {
   pointer: 'plugin:mir-pet:pointer',
   hitbox: 'plugin:mir-pet:hitbox',
   dragStart: 'plugin:mir-pet:drag-start',
-  dragEnd: 'plugin:mir-pet:drag-end'
+  dragEnd: 'plugin:mir-pet:drag-end',
+  skin: 'plugin:mir-pet:skin'
 }
 
 let model = createModel(Date.now())
 let currentState = derivePetState(model, Date.now())
+let currentSkin = 'cloud'
 const stateListeners = new Set()
+const skinListeners = new Set()
 
 function pushState(force = false) {
   const next = derivePetState(model, Date.now())
@@ -104,6 +107,17 @@ ipcRenderer.on('assistant:toast', (_event, payload) => {
   model = applyToast(model, payload, Date.now())
   pushState()
 })
+ipcRenderer.on(PET_CHANNELS.skin, (_event, skin) => {
+  if (typeof skin !== 'string' || !skin) return
+  currentSkin = skin
+  for (const listener of [...skinListeners]) {
+    try {
+      listener(currentSkin)
+    } catch (err) {
+      console.error('[mir-pet] skin listener failed:', err)
+    }
+  }
+})
 
 void loadSnapshot()
 
@@ -125,6 +139,18 @@ contextBridge.exposeInMainWorld('mirPet', {
   offState(callback) {
     stateListeners.delete(callback)
   },
+  /** 订阅形象切换（注册时立刻回调一次当前值） */
+  onSkin(callback) {
+    if (typeof callback !== 'function') return
+    skinListeners.add(callback)
+    try {
+      callback(currentSkin)
+    } catch (err) {
+      console.error('[mir-pet] initial skin callback failed:', err)
+    }
+  },
+  /** 切换形象（持久化由主进程负责，然后广播回页面） */
+  selectSkin: (skin) => ipcRenderer.send(PET_CHANNELS.skin, skin),
   /** 重新拉一次只读快照（页面按需调用） */
   refresh: loadSnapshot,
   /** 指针是否停在宠物身体上 */

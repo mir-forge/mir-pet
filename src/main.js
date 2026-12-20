@@ -44,13 +44,28 @@ export const PLUGIN_ID = 'mir-pet'
 /** ctx.store 的键（实际落盘键为 `plugin:mir-pet:<key>`）。 */
 export const STORE_POS_KEY = 'pos'
 export const STORE_ENABLED_KEY = 'enabled'
+export const STORE_SKIN_KEY = 'skin'
 
-/** 宠物页 → 主进程的 IPC 通道（ctx.ipc 会自动加 `plugin:mir-pet:` 前缀）。 */
+/** 可选的 4 套宠物形象（与 src/pet.html 的 data-skin 一一对应）。 */
+export const PET_SKINS = [
+  { id: 'cloud', label: '云朵星尘精灵' },
+  { id: 'cat', label: '赛博软萌小猫' },
+  { id: 'fox', label: '暖色系小狐狸' },
+  { id: 'bot', label: '胶囊 OLED 机器人' }
+]
+export const DEFAULT_SKIN = 'cloud'
+
+export function normalizeSkin(skin) {
+  return PET_SKINS.some((item) => item.id === skin) ? skin : DEFAULT_SKIN
+}
+
+/** 宠物页 ↔ 主进程的 IPC 通道（ctx.ipc 会自动加 `plugin:mir-pet:` 前缀）。 */
 export const PET_CHANNELS = {
   pointer: 'pointer',
   hitbox: 'hitbox',
   dragStart: 'drag-start',
-  dragEnd: 'drag-end'
+  dragEnd: 'drag-end',
+  skin: 'skin'
 }
 
 /** 拖拽时跟随鼠标的轮询间隔（ms）。 */
@@ -108,18 +123,32 @@ export function buildTrayMenuTemplate(options = {}) {
     visible = true,
     alwaysOnTop = true,
     clickThrough = true,
+    skin = DEFAULT_SKIN,
     onToggleVisible,
     onToggleAlwaysOnTop,
     onToggleClickThrough,
+    onSelectSkin,
     onResetPosition,
     onOpenMir,
     onQuit
   } = options
+  const activeSkin = normalizeSkin(skin)
   return [
     {
       id: 'toggle-visible',
       label: visible ? '隐藏宠物' : '显示宠物',
       click: onToggleVisible
+    },
+    {
+      id: 'skin-menu',
+      label: '切换形象',
+      submenu: PET_SKINS.map((item) => ({
+        id: `skin-${item.id}`,
+        label: item.label,
+        type: 'radio',
+        checked: activeSkin === item.id,
+        click: () => onSelectSkin?.(item.id)
+      }))
     },
     { type: 'separator' },
     {
@@ -242,6 +271,36 @@ function readSavedPosition(rt) {
   }
 }
 
+function readSavedSkin(rt) {
+  try {
+    return normalizeSkin(rt.ctx.store.get(STORE_SKIN_KEY))
+  } catch {
+    return DEFAULT_SKIN
+  }
+}
+
+function sendSkinToWindow(rt) {
+  const win = rt.petWindow
+  if (!win || win.isDestroyed()) return
+  try {
+    win.webContents.send(`plugin:${PLUGIN_ID}:${PET_CHANNELS.skin}`, rt.skin)
+  } catch {
+    /* ignore */
+  }
+}
+
+function setSkin(rt, skin) {
+  const next = normalizeSkin(skin)
+  rt.skin = next
+  try {
+    rt.ctx.store.set(STORE_SKIN_KEY, next)
+  } catch {
+    /* ignore */
+  }
+  sendSkinToWindow(rt)
+  refreshTrayMenu(rt)
+}
+
 function stopDrag(rt, { save = true } = {}) {
   if (rt.dragTimer) {
     clearInterval(rt.dragTimer)
@@ -336,6 +395,7 @@ function ensurePetWindow(rt) {
   })
   win.webContents.on('did-finish-load', () => {
     if (win.isDestroyed()) return
+    sendSkinToWindow(rt)
     if (rt.visible) {
       try {
         win.showInactive()
@@ -422,10 +482,12 @@ function refreshTrayMenu(rt) {
     visible: rt.visible,
     alwaysOnTop: rt.alwaysOnTop,
     clickThrough: rt.clickThrough,
+    skin: rt.skin,
     onToggleVisible: () => {
       if (rt.visible) hidePet(rt)
       else showPet(rt)
     },
+    onSelectSkin: (skin) => setSkin(rt, skin),
     onToggleAlwaysOnTop: () => {
       rt.alwaysOnTop = !rt.alwaysOnTop
       const win = rt.petWindow
@@ -539,6 +601,7 @@ export async function activate(ctx, options = {}) {
     visible: true,
     alwaysOnTop: true,
     clickThrough: true,
+    skin: DEFAULT_SKIN,
     pointerOnPet: false,
     dragging: false,
     grabOffset: { x: 0, y: 0 },
@@ -554,6 +617,7 @@ export async function activate(ctx, options = {}) {
   } catch {
     rt.enabled = true
   }
+  rt.skin = readSavedSkin(rt)
 
   // 1) 宠物页上报的指针状态 / 命中盒 / 拖拽
   ctx.ipc.registerOn(PET_CHANNELS.pointer, (payload) => {
@@ -588,6 +652,10 @@ export async function activate(ctx, options = {}) {
   ctx.ipc.registerOn(PET_CHANNELS.dragEnd, () => {
     if (rt.disposed) return
     stopDrag(rt)
+  })
+  ctx.ipc.registerOn(PET_CHANNELS.skin, (payload) => {
+    if (rt.disposed) return
+    setSkin(rt, payload)
   })
 
   // 2) 托盘（先建托盘，「显示宠物」可以在宠物被关掉后把它拉回来）
@@ -663,6 +731,7 @@ export function getPetRuntime() {
     visible: runtime.visible,
     alwaysOnTop: runtime.alwaysOnTop,
     clickThrough: runtime.clickThrough,
+    skin: runtime.skin,
     dragging: runtime.dragging,
     pointerOnPet: runtime.pointerOnPet,
     hasWindow: Boolean(runtime.petWindow && !runtime.petWindow.isDestroyed()),

@@ -36,10 +36,13 @@ import {
   resolveInitialPosition
 } from '../src/geometry.js'
 import {
+  DEFAULT_SKIN,
   PET_CHANNELS,
+  PET_SKINS,
   TRAY_ICON_DATA_URL,
   buildPetWindowOptions,
-  buildTrayMenuTemplate
+  buildTrayMenuTemplate,
+  normalizeSkin
 } from '../src/main.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -534,19 +537,26 @@ test('窗口参数：透明置顶不抢焦点 + 走默认 session + 隔离 prelo
   assert.equal(options.webPreferences.zoomFactor, 1)
 })
 
-test('托盘菜单：菜单项 / 勾选态 / 回调接线', () => {
+test('托盘菜单：菜单项 / 切换形象子菜单 / 勾选态 / 回调接线', () => {
   const calls = []
   const handlers = {
     onToggleVisible: () => calls.push('visible'),
+    onSelectSkin: (id) => calls.push(`skin:${id}`),
     onToggleAlwaysOnTop: () => calls.push('top'),
     onToggleClickThrough: () => calls.push('through'),
     onResetPosition: () => calls.push('reset'),
     onOpenMir: () => calls.push('open'),
     onQuit: () => calls.push('quit')
   }
-  const template = buildTrayMenuTemplate({ visible: true, alwaysOnTop: true, clickThrough: true, ...handlers })
+  const template = buildTrayMenuTemplate({
+    visible: true,
+    alwaysOnTop: true,
+    clickThrough: true,
+    skin: 'bot',
+    ...handlers
+  })
   const labels = template.filter((item) => item.type !== 'separator').map((item) => item.label)
-  assert.deepEqual(labels, ['隐藏宠物', '置顶', '点击穿透', '回到默认位置', '打开 MIR', '退出宠物'])
+  assert.deepEqual(labels, ['隐藏宠物', '切换形象', '置顶', '点击穿透', '回到默认位置', '打开 MIR', '退出宠物'])
   assert.equal(template.filter((item) => item.type === 'separator').length, 2)
 
   const byId = Object.fromEntries(template.filter((item) => item.id).map((item) => [item.id, item]))
@@ -555,13 +565,28 @@ test('托盘菜单：菜单项 / 勾选态 / 回调接线', () => {
   assert.equal(byId['click-through'].type, 'checkbox')
   assert.equal(byId['click-through'].checked, true)
 
+  const skinSub = byId['skin-menu'].submenu
+  assert.equal(skinSub.length, PET_SKINS.length)
+  assert.equal(skinSub.find((item) => item.id === 'skin-bot').checked, true)
+  assert.equal(skinSub.find((item) => item.id === 'skin-cloud').checked, false)
+  skinSub.find((item) => item.id === 'skin-fox').click()
+
   byId['toggle-visible'].click()
   byId['always-on-top'].click()
   byId['click-through'].click()
   byId['reset-position'].click()
   byId['open-mir'].click()
   byId.quit.click()
-  assert.deepEqual(calls, ['visible', 'top', 'through', 'reset', 'open', 'quit'])
+  assert.deepEqual(calls, ['skin:fox', 'visible', 'top', 'through', 'reset', 'open', 'quit'])
+})
+
+test('形象校验：合法 id 原样返回，非法值回落默认形象', () => {
+  assert.equal(PET_SKINS.length, 4)
+  for (const skin of PET_SKINS) {
+    assert.equal(normalizeSkin(skin.id), skin.id)
+  }
+  assert.equal(normalizeSkin('unknown'), DEFAULT_SKIN)
+  assert.equal(normalizeSkin(null), DEFAULT_SKIN)
 })
 
 test('托盘菜单：隐藏 / 未置顶 / 关闭穿透时的文案与勾选态', () => {
@@ -633,9 +658,13 @@ test('主进程在 onDispose 里销毁窗口 + 托盘', () => {
   assert.ok(mainSource.includes('win.destroy()'))
 })
 
-test('pet.html 为 8 种状态都写了样式规则，且不含外部资源引用', () => {
+test('pet.html 为 8 种状态和 4 套形象都写了样式规则，且不含外部资源引用', () => {
   for (const key of STATE_PRIORITY) {
     assert.ok(petHtml.includes(`data-state='${key}'`), `pet.html 缺少状态样式 ${key}`)
+  }
+  for (const skin of PET_SKINS) {
+    assert.ok(petHtml.includes(`data-skin='${skin.id}'`), `pet.html 缺少形象样式 ${skin.id}`)
+    assert.ok(petHtml.includes(`data-skin="${skin.id}"`), `pet.html 缺少形象 SVG ${skin.id}`)
   }
   assert.ok(!/https?:\/\//.test(petHtml), 'pet.html 不应引用外部资源')
   assert.ok(!/<img\b/i.test(petHtml), '宠物视觉必须是纯 SVG + CSS，不用图片')
@@ -644,7 +673,7 @@ test('pet.html 为 8 种状态都写了样式规则，且不含外部资源引�
 test('plugin.json 清单字段齐备（无 build，源码即产物）', () => {
   assert.equal(manifest.id, 'mir-pet')
   assert.equal(manifest.name, 'Pet')
-  assert.equal(manifest.version, '0.1.0')
+  assert.equal(manifest.version, '0.2.0')
   assert.equal(manifest.mainMain, 'main-main.js')
   assert.equal(manifest.engines.mir, '>=0.3.33')
   assert.equal(manifest.main, undefined, '不声明 main（渲染层入口），避免触发不必要的 build')
