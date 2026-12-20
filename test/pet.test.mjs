@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -655,7 +655,8 @@ test('托盘菜单：菜单项 / 切换形象子菜单 / 勾选态 / 回调接�
 })
 
 test('形象校验：合法 id 原样返回，非法值回落默认形象', () => {
-  assert.equal(PET_SKINS.length, 4)
+  assert.equal(PET_SKINS.length, 6)
+  assert.equal(DEFAULT_SKIN, 'prism')
   for (const skin of PET_SKINS) {
     assert.equal(normalizeSkin(skin.id), skin.id)
   }
@@ -908,7 +909,7 @@ test('主进程在 onDispose 里销毁窗口 + 托盘', () => {
   assert.ok(mainSource.includes('win.destroy()'))
 })
 
-test('pet.html 为 8 种状态和 4 套形象都写了样式规则，且不含外部资源引用', () => {
+test('pet.html 为 8 种状态和全部形象都写了样式规则，本地精灵图齐备且无外部网络引用', () => {
   for (const key of STATE_PRIORITY) {
     assert.ok(petHtml.includes(`data-state='${key}'`), `pet.html 缺少状态样式 ${key}`)
   }
@@ -916,14 +917,18 @@ test('pet.html 为 8 种状态和 4 套形象都写了样式规则，且不含�
     assert.ok(petHtml.includes(`data-skin='${skin.id}'`), `pet.html 缺少形象样式 ${skin.id}`)
     assert.ok(petHtml.includes(`data-skin="${skin.id}"`), `pet.html 缺少形象 SVG ${skin.id}`)
   }
-  assert.ok(!/https?:\/\//.test(petHtml), 'pet.html 不应引用外部资源')
-  assert.ok(!/<img\b/i.test(petHtml), '宠物视觉必须是纯 SVG + CSS，不用图片')
+  assert.ok(!/https?:\/\//.test(petHtml), 'pet.html 不应引用外部网络资源')
+  const assetRefs = [...petHtml.matchAll(/href="\.\/(assets\/[^"]+)"/g)].map((m) => m[1])
+  assert.ok(assetRefs.length >= 8, '立绘形象应包含完整的本地透明底 PNG 资产')
+  for (const rel of assetRefs) {
+    assert.ok(existsSync(join(ROOT, 'src', rel)), `缺少本地精灵图资产 src/${rel}`)
+  }
 })
 
 test('plugin.json 清单字段齐备（无 build，源码即产物）', () => {
   assert.equal(manifest.id, 'mir-pet')
   assert.equal(manifest.name, 'Pet')
-  assert.equal(manifest.version, '0.2.2')
+  assert.equal(manifest.version, '0.3.0')
   assert.equal(manifest.mainMain, 'main-main.js')
   assert.equal(manifest.engines.mir, '>=0.3.33')
   assert.equal(manifest.main, undefined, '不声明 main（渲染层入口），避免触发不必要的 build')

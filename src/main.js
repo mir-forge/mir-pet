@@ -46,14 +46,16 @@ export const STORE_POS_KEY = 'pos'
 export const STORE_ENABLED_KEY = 'enabled'
 export const STORE_SKIN_KEY = 'skin'
 
-/** 可选的 4 套宠物形象（与 src/pet.html 的 data-skin 一一对应）。 */
+/** 可选的 6 套宠物形象（与 src/pet.html 的 data-skin 一一对应）。 */
 export const PET_SKINS = [
+  { id: 'prism', label: '棱镜折纸使' },
+  { id: 'lantern', label: '提灯小掌柜' },
   { id: 'cloud', label: '云朵星尘精灵' },
   { id: 'cat', label: '赛博软萌小猫' },
   { id: 'fox', label: '暖色系小狐狸' },
   { id: 'bot', label: '胶囊 OLED 机器人' }
 ]
-export const DEFAULT_SKIN = 'cloud'
+export const DEFAULT_SKIN = 'prism'
 
 export function normalizeSkin(skin) {
   return PET_SKINS.some((item) => item.id === skin) ? skin : DEFAULT_SKIN

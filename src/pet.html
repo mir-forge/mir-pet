@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:"
     />
     <title>MIR Pet</title>
     <style>
@@ -133,11 +133,37 @@
       .skin {
         display: none;
       }
+      #root[data-skin='prism'] .skin[data-skin='prism'],
+      #root[data-skin='lantern'] .skin[data-skin='lantern'],
       #root[data-skin='cloud'] .skin[data-skin='cloud'],
       #root[data-skin='cat'] .skin[data-skin='cat'],
       #root[data-skin='fox'] .skin[data-skin='fox'],
       #root[data-skin='bot'] .skin[data-skin='bot'] {
         display: inline;
+      }
+
+      /* 立绘类形象：4 姿态按状态瞬切 */
+      .sprite-pose {
+        display: none;
+      }
+      #root[data-state='idle'] .sprite-pose.pose-idle,
+      #root[data-state='done'] .sprite-pose.pose-idle,
+      #root[data-state='working'] .sprite-pose.pose-working,
+      #root[data-state='thinking'] .sprite-pose.pose-working,
+      #root[data-state='retrying'] .sprite-pose.pose-working,
+      #root[data-state='waiting_permission'] .sprite-pose.pose-waiting,
+      #root[data-state='error'] .sprite-pose.pose-waiting,
+      #root[data-state='drowsy'] .sprite-pose.pose-drowsy {
+        display: inline;
+      }
+      #root[data-state='error'] .sprite-art {
+        filter: drop-shadow(0 0 5px rgba(255, 107, 107, 0.72));
+      }
+      #root[data-state='done'] .sprite-art {
+        filter: drop-shadow(0 0 5px rgba(74, 222, 128, 0.62));
+      }
+      #root[data-state='waiting_permission'] .sprite-art {
+        filter: drop-shadow(0 0 5px rgba(245, 165, 36, 0.6));
       }
 
       .skin-art {
@@ -510,7 +536,7 @@
     </style>
   </head>
   <body>
-    <div id="root" data-state="idle" data-skin="cloud">
+    <div id="root" data-state="idle" data-skin="prism">
       <div id="bubble"></div>
       <svg id="pet" viewBox="0 0 120 120" aria-hidden="true">
         <defs>
@@ -577,6 +603,36 @@
             <stop offset="100%" stop-color="#080b12" />
           </linearGradient>
         </defs>
+
+        <!-- ==================== 0A. 棱镜折纸使 (prism) ==================== -->
+        <g class="skin" data-skin="prism">
+          <g class="skin-art sprite-art">
+            <ellipse cx="60" cy="70" rx="44" ry="42" fill="var(--tint)" opacity="0.24" filter="url(#softBlur)" />
+            <image class="sprite-pose pose-idle" href="./assets/prism-idle.png" x="2" y="2" width="116" height="116" preserveAspectRatio="xMidYMax meet" />
+            <image class="sprite-pose pose-working" href="./assets/prism-working.png" x="2" y="2" width="116" height="116" preserveAspectRatio="xMidYMax meet" />
+            <image class="sprite-pose pose-waiting" href="./assets/prism-waiting.png" x="2" y="2" width="116" height="116" preserveAspectRatio="xMidYMax meet" />
+            <image class="sprite-pose pose-drowsy" href="./assets/prism-drowsy.png" x="2" y="2" width="116" height="116" preserveAspectRatio="xMidYMax meet" />
+            <g class="eyes-open">
+              <circle cx="51" cy="34" r="2.2" fill="#e0f2fe" opacity="0.72" filter="url(#ledGlow)" />
+            </g>
+            <ellipse cx="60" cy="64" rx="36" ry="46" fill="#000000" fill-opacity="0.001" data-hit />
+          </g>
+        </g>
+
+        <!-- ==================== 0B. 提灯小掌柜 (lantern) ==================== -->
+        <g class="skin" data-skin="lantern">
+          <g class="skin-art sprite-art">
+            <ellipse cx="60" cy="70" rx="44" ry="42" fill="var(--tint)" opacity="0.22" filter="url(#softBlur)" />
+            <image class="sprite-pose pose-idle" href="./assets/lantern-idle.png" x="2" y="2" width="116" height="116" preserveAspectRatio="xMidYMax meet" />
+            <image class="sprite-pose pose-working" href="./assets/lantern-working.png" x="2" y="2" width="116" height="116" preserveAspectRatio="xMidYMax meet" />
+            <image class="sprite-pose pose-waiting" href="./assets/lantern-waiting.png" x="2" y="2" width="116" height="116" preserveAspectRatio="xMidYMax meet" />
+            <image class="sprite-pose pose-drowsy" href="./assets/lantern-drowsy.png" x="2" y="2" width="116" height="116" preserveAspectRatio="xMidYMax meet" />
+            <g class="eyes-open">
+              <circle cx="88" cy="54" r="3" fill="#fef3c7" opacity="0.55" filter="url(#ledGlow)" />
+            </g>
+            <ellipse cx="60" cy="64" rx="38" ry="46" fill="#000000" fill-opacity="0.001" data-hit />
+          </g>
+        </g>
 
         <!-- ==================== 1. 云朵星尘精灵 (cloud) ==================== -->
         <g class="skin" data-skin="cloud">
@@ -924,6 +980,8 @@
         var api = window.mirPet || null
 
         var SKINS = [
+          { id: 'prism', label: '棱镜折纸使' },
+          { id: 'lantern', label: '提灯小掌柜' },
           { id: 'cloud', label: '云朵星尘精灵' },
           { id: 'cat', label: '赛博软萌小猫' },
           { id: 'fox', label: '暖色系小狐狸' },
@@ -931,7 +989,7 @@
         ]
 
         var state = { key: 'idle', label: '待机', detail: '', bubble: '待机', toast: '' }
-        var currentSkin = 'cloud'
+        var currentSkin = 'prism'
         var toastUntil = 0
         /* 短提示只有一个入口（切换形象提示 / 双击动作气泡）：到点自动收回，不常驻、不打架 */
         var tipText = ''
@@ -967,7 +1025,7 @@
           var valid = SKINS.some(function (s) {
             return s.id === next
           })
-          currentSkin = valid ? next : 'cloud'
+          currentSkin = valid ? next : 'prism'
           root.dataset.skin = currentSkin
           reportHitBox()
         }

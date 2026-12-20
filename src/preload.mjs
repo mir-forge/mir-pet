@@ -62,7 +62,7 @@ let currentState = derivePetState(model, Date.now())
 const actionRunner = createActionRunner({
   getTarget: () => (typeof document !== 'undefined' ? document.getElementById('pet') : null)
 })
-let currentSkin = 'cloud'
+let currentSkin = 'prism'
 const stateListeners = new Set()
 const skinListeners = new Set()
 
