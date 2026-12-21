@@ -21,9 +21,10 @@ git clone https://github.com/lihaiyang/mir-pet.git \
 
 然后在 MIR 插件管理里启用 `Pet`（或重启 MIR）。首次启用后右下角会出现小精灵，菜单栏出现同名托盘图标。
 
-> 本仓库 `package.json` 没有 `dependencies`，`plugin.json` 也没有 `main`（无渲染层入口），
-> 因此 MIR 的 `prepareInstalledPlugin()` 既不会 `npm install` 也不会触发 `npm run build`。
-> 仓库根目录的 `main-main.js` 就是入口（源码即产物，**不在 .gitignore 里**）。
+> 本仓库 `package.json` 没有 `dependencies`、也没有 `scripts.build`，因此 MIR 的
+> `prepareInstalledPlugin()` 既不会 `npm install` 也不会触发构建。
+> 主进程入口是仓库根目录的 `main-main.js`（`mainMain`），渲染层入口是 `src/renderer.js`
+> （`plugin.json` 的 `main`，纯 DOM、零依赖、不 import Vue/Pinia）。源码即产物，**不在 .gitignore 里**。
 
 ---
 
@@ -65,7 +66,8 @@ git clone https://github.com/lihaiyang/mir-pet.git \
 | 托盘 → 切换形象 | 在「棱镜折纸使 / 提灯小掌柜 / 云朵星尘精灵 / 赛博软萌小猫 / 暖色系小狐狸 / 胶囊 OLED 机器人」间单选切换，存 `ctx.store('skin')` |
 | 托盘 → 置顶（勾选） | `setAlwaysOnTop(checked, 'screen-saver')` |
 | 托盘 → 点击穿透（勾选，默认开） | 关掉后整窗可点（调试/命中异常时兜底） |
-| 托盘 → 回到默认位置 | 回主屏右下角（24px 边距） |
+| 托盘 → 吸附到输入框（勾选，默认关） | 宠物脚底一直吸附在 MIR 消息输入框（`.composer-box`）右上角外侧；界面上没有输入框 / 主窗口失焦时隐藏。开启期间忽略拖拽、不覆盖用户自由位置；关闭后挪回保存的自由位置并恢复原显隐逻辑。开启时「回到默认位置」置灰 |
+| 托盘 → 回到默认位置 | 回主屏右下角（24px 边距）；dock 开启时置灰 |
 | 托盘 → 打开 MIR | 把 MIR 主窗口 `show() + focus()` |
 | 托盘 → 退出宠物 | 销毁窗口 + 销毁托盘，并记住 `enabled=false`；下次启用插件时只建托盘，点「显示宠物」即可复活 |
 
@@ -95,24 +97,27 @@ git clone https://github.com/lihaiyang/mir-pet.git \
 
 ```
 mir-pet/
-├── plugin.json         清单：id/name/version/mainMain/engines
+├── plugin.json         清单：id/name/version/main/mainMain/engines
 ├── package.json        仅 scripts（check / test），无依赖、无 build
-├── main-main.js        入口 shim：带 ?t= 动态 import src/main.js（破缓存，切版本立刻生效）
+├── main-main.js        主进程入口 shim：带 ?t= 动态 import src/main.js（破缓存，切版本立刻生效）
 ├── src/
-│   ├── main.js         activate(ctx)：建窗 / 托盘 / 拖拽 / 生命周期；含可单测的纯函数构造器
+│   ├── main.js         activate(ctx)：建窗 / 托盘 / 拖拽 / 吸附输入框 / 生命周期；含可单测的纯函数构造器
+│   ├── renderer.js     渲染层入口 shim：带 ?t= 动态 import src/renderer-app.js（破缓存）
+│   ├── renderer-app.js 渲染层纯 DOM：找输入框 / 观察 / 上报 composer-rect / 监听 dock-enabled
+│   ├── composer.js     纯函数：输入框可见性判定 / 多候选挑选 / 上报载荷与变化判定
 │   ├── state.js        纯函数状态机（无 electron 依赖）
 │   ├── interaction.js  纯函数：单击/双击判定 + 动作池 + 动作播放器（#pet 加/摘 class）
-│   ├── geometry.js     纯函数：默认位置 / 越界校验 / 命中检测 / 拖拽换算
+│   ├── geometry.js     纯函数：默认位置 / 越界校验 / 命中检测 / 拖拽换算 / 吸附定位换算
 │   ├── preload.mjs     ESM preload：白名单订阅广播 + 只读 invoke + 跑状态机 + 上报指针 + 暴露点击交互
 │   └── pet.html        宠物页面（内联 SVG + CSS keyframes + 点击交互接线）
-├── test/pet.test.mjs   node:test（65 个用例）
+├── test/pet.test.mjs   node:test（82 个用例）
 ├── README.md
 └── .gitignore
 ```
 
 ```bash
-npm run check   # node --check 所有 js（含 main-main.js / preload.mjs / test）
-npm test        # node --test，65 用例
+npm run check   # node --check 所有 js（含 main-main.js / renderer.js / preload.mjs / test）
+npm test        # node --test，82 用例
 ```
 
 ---
@@ -171,10 +176,14 @@ npm test        # node --test，65 用例
   （页面坐标 = DIP，命中检测依赖这一点）。
 - `drowsy` 依赖 10 分钟无活动，实机不易快速验证 → 由单测覆盖。
 - 多显示器：落点只做「是否还在某块屏内」校验（越界回主屏），不做跨屏吸附。
+- 吸附到输入框：依赖 MIR 渲染层存在 `.composer-box`（或 `[data-mir-composer-box]` 等候选选择器）；
+  MIR 改版改了 class 名时需要同步更新 `src/composer.js` 的 `COMPOSER_SELECTORS`。
+  吸附期间主窗口必须处于聚焦状态（失焦 120ms 后隐藏），拖拽被忽略。
 - 拖拽期间鼠标必须保持在宠物上（窗口跟着光标走，抓取偏移不变，因此始终成立）；
   若在拖拽中被系统夺走鼠标（如 Mission Control），主进程的 `dragTimer` 会在下一拍发现窗口已失焦并停止拖拽。
-- `main-main.js` 用动态 import 给 `src/main.js` 破了缓存，但 `src/state.js` / `src/geometry.js`
-  仍会命中 Node 模块缓存；**切换历史版本后如需彻底生效，请禁用再启用一次插件**（或重启 MIR）。
+- `main-main.js` / `src/renderer.js` 用动态 import 给 `src/main.js` / `src/renderer-app.js` 破了缓存，
+  但它们的静态依赖（`src/state.js` / `src/geometry.js` / `src/composer.js`）仍会命中模块缓存；
+  **切换历史版本后如需彻底生效，请禁用再启用一次插件**（或重启 MIR）。
 - `assistant:toast` 只在 4 秒内占据气泡；气泡没有历史消息列表，切换形象提示 / 双击动作气泡也共用同一个入口并到点自动收回。
 
 ---

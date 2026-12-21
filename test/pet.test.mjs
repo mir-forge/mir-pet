@@ -24,17 +24,37 @@ import {
 } from '../src/state.js'
 import {
   DEFAULT_MARGIN,
+  DOCK_MOVE_EPSILON,
+  DOCK_OFFSET,
   MIN_VISIBLE_PX,
+  PET_FEET,
   PET_WINDOW,
   computeDefaultPosition,
+  computeDockPosition,
   computeDragGrabOffset,
   hitTestPet,
+  isDockPayloadUsable,
+  isUsableContentBounds,
   isRectVisibleInDisplays,
   overlapSize,
   pointInRect,
   positionForDrag,
-  resolveInitialPosition
+  resolveDockOrigin,
+  resolveInitialPosition,
+  shouldDockShow,
+  shouldMovePet
 } from '../src/geometry.js'
+import {
+  COMPOSER_CHANGE_EPSILON,
+  COMPOSER_MIN_SIZE,
+  COMPOSER_SELECTORS,
+  DOCK_POLL_MIN_MS,
+  buildComposerPayload,
+  composerPayloadChanged,
+  emptyComposerPayload,
+  isComposerVisible,
+  pickComposer
+} from '../src/composer.js'
 import {
   ACTION_CLASSES,
   ACTION_CLASS_PREFIX,
@@ -49,8 +69,12 @@ import {
 } from '../src/interaction.js'
 import {
   DEFAULT_SKIN,
+  DOCK_BLUR_HIDE_MS,
+  DOCK_COMPOSER_HIDE_MS,
+  DOCK_WINDOW_EVENT_THROTTLE_MS,
   PET_CHANNELS,
   PET_SKINS,
+  STORE_DOCK_KEY,
   TRAY_ICON_DATA_URL,
   buildPetWindowOptions,
   buildTrayMenuTemplate,
@@ -618,6 +642,7 @@ test('托盘菜单：菜单项 / 切换形象子菜单 / 勾选态 / 回调接�
     onSelectSkin: (id) => calls.push(`skin:${id}`),
     onToggleAlwaysOnTop: () => calls.push('top'),
     onToggleClickThrough: () => calls.push('through'),
+    onToggleDock: () => calls.push('dock'),
     onResetPosition: () => calls.push('reset'),
     onOpenMir: () => calls.push('open'),
     onQuit: () => calls.push('quit')
@@ -627,10 +652,20 @@ test('托盘菜单：菜单项 / 切换形象子菜单 / 勾选态 / 回调接�
     alwaysOnTop: true,
     clickThrough: true,
     skin: 'bot',
+    dock: false,
     ...handlers
   })
   const labels = template.filter((item) => item.type !== 'separator').map((item) => item.label)
-  assert.deepEqual(labels, ['隐藏宠物', '切换形象', '置顶', '点击穿透', '回到默认位置', '打开 MIR', '退出宠物'])
+  assert.deepEqual(labels, [
+    '隐藏宠物',
+    '切换形象',
+    '置顶',
+    '点击穿透',
+    '吸附到输入框',
+    '回到默认位置',
+    '打开 MIR',
+    '退出宠物'
+  ])
   assert.equal(template.filter((item) => item.type === 'separator').length, 2)
 
   const byId = Object.fromEntries(template.filter((item) => item.id).map((item) => [item.id, item]))
@@ -638,6 +673,9 @@ test('托盘菜单：菜单项 / 切换形象子菜单 / 勾选态 / 回调接�
   assert.equal(byId['always-on-top'].checked, true)
   assert.equal(byId['click-through'].type, 'checkbox')
   assert.equal(byId['click-through'].checked, true)
+  assert.equal(byId['dock-composer'].type, 'checkbox')
+  assert.equal(byId['dock-composer'].checked, false)
+  assert.equal(byId['reset-position'].enabled, true, 'dock 关闭时「回到默认位置」可用')
 
   const skinSub = byId['skin-menu'].submenu
   assert.equal(skinSub.length, PET_SKINS.length)
@@ -648,10 +686,11 @@ test('托盘菜单：菜单项 / 切换形象子菜单 / 勾选态 / 回调接�
   byId['toggle-visible'].click()
   byId['always-on-top'].click()
   byId['click-through'].click()
+  byId['dock-composer'].click()
   byId['reset-position'].click()
   byId['open-mir'].click()
   byId.quit.click()
-  assert.deepEqual(calls, ['skin:fox', 'visible', 'top', 'through', 'reset', 'open', 'quit'])
+  assert.deepEqual(calls, ['skin:fox', 'visible', 'top', 'through', 'dock', 'reset', 'open', 'quit'])
 })
 
 test('形象校验：合法 id 原样返回，非法值回落默认形象', () => {
@@ -892,7 +931,15 @@ test('preload 不含任何有副作用的通道（mark-read / cancel-prompt 等�
 })
 
 test('preload 的宠物上报通道与主进程 PET_CHANNELS 一致', () => {
-  for (const channel of Object.values(PET_CHANNELS)) {
+  // 宠物页 preload 只负责指针/命中盒/拖拽/形象；composer-rect 等由渲染层入口（src/renderer-app.js）使用
+  const petPageChannels = ['pointer', 'hitbox', 'dragStart', 'dragEnd', 'skin']
+  assert.equal(petPageChannels.length, 5)
+  assert.deepEqual(
+    Object.keys(PET_CHANNELS).filter((key) => !['composerRect', 'dockEnabled', 'dockHello'].includes(key)),
+    petPageChannels
+  )
+  for (const key of petPageChannels) {
+    const channel = PET_CHANNELS[key]
     assert.ok(preloadSource.includes(`plugin:mir-pet:${channel}`), `preload 缺少 plugin:mir-pet:${channel}`)
   }
 })
@@ -928,10 +975,10 @@ test('pet.html 为 8 种状态和全部形象都写了样式规则，本地精�
 test('plugin.json 清单字段齐备（无 build，源码即产物）', () => {
   assert.equal(manifest.id, 'mir-pet')
   assert.equal(manifest.name, 'Pet')
-  assert.equal(manifest.version, '0.3.0')
+  assert.equal(manifest.version, '0.3.1')
   assert.equal(manifest.mainMain, 'main-main.js')
   assert.equal(manifest.engines.mir, '>=0.3.33')
-  assert.equal(manifest.main, undefined, '不声明 main（渲染层入口），避免触发不必要的 build')
+  assert.equal(manifest.main, 'src/renderer.js', '渲染层入口：吸附到输入框需要 DOM 侧上报输入框矩形')
 
   // package.json 与 plugin.json 版本必须一致
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
@@ -965,4 +1012,617 @@ test('preload：点击判定/动作播放复用 src/interaction.js（同一语�
   assert.ok(preloadSource.includes('settleClickIntent'))
   assert.ok(preloadSource.includes('createActionRunner'))
   assert.ok(preloadSource.includes("getElementById('pet')"), '动作目标必须是共用容器 #pet')
+})
+
+/* -------------------------------------------------------------------------- */
+/* 吸附到输入框（dock）：纯函数 + 静态接线                                     */
+/* -------------------------------------------------------------------------- */
+
+test('PET_FEET 由 pet.html 的 #pet 几何推出（126×126、bottom:2px、水平居中）', () => {
+  // 窗口 168×184：#pet 宽 126 居中 → 中心 x = 84；脚底 = 184 - 2 = 182
+  assert.equal(PET_FEET.x, 84)
+  assert.equal(PET_FEET.y, 182)
+  assert.equal(PET_FEET.x, PET_WINDOW.width / 2)
+  assert.equal(PET_FEET.y, PET_WINDOW.height - 2)
+  assert.deepEqual(DOCK_OFFSET, { dx: -10, dy: 6 })
+})
+
+test('computeDockPosition：scale=1 时脚底落在输入框右上角外侧', () => {
+  const contentBounds = { x: 100, y: 50, width: 1200, height: 800 }
+  const payload = {
+    visible: true,
+    x: 200,
+    y: 600,
+    width: 800,
+    height: 60,
+    vw: 1200,
+    vh: 800,
+    screenX: 100,
+    screenY: 50
+  }
+  const pos = computeDockPosition(payload, contentBounds, null, PET_WINDOW)
+  const expectedFeetX = 100 + (200 + 800 + DOCK_OFFSET.dx)
+  const expectedFeetY = 50 + (600 + DOCK_OFFSET.dy)
+  assert.equal(pos.x, Math.round(expectedFeetX - PET_FEET.x))
+  assert.equal(pos.y, Math.round(expectedFeetY - PET_FEET.y))
+  assert.equal(pos.x, 1006)
+  assert.equal(pos.y, 474)
+  assert.equal(pos.healed, false)
+  assert.ok(Number.isInteger(pos.x) && Number.isInteger(pos.y), '整数坐标（不乘 scaleFactor）')
+})
+
+test('computeDockPosition：scale != 1（缩放 / HiDPI 内容区）按比例换算', () => {
+  const contentBounds = { x: 0, y: 0, width: 1800, height: 1200 }
+  const payload = {
+    visible: true,
+    x: 200,
+    y: 600,
+    width: 800,
+    height: 60,
+    vw: 1200,
+    vh: 800,
+    screenX: 0,
+    screenY: 0
+  }
+  const pos = computeDockPosition(payload, contentBounds, null, PET_WINDOW)
+  const scaleX = 1800 / 1200
+  const scaleY = 1200 / 800
+  assert.equal(pos.x, Math.round((200 + 800 + DOCK_OFFSET.dx) * scaleX - PET_FEET.x))
+  assert.equal(pos.y, Math.round((600 + DOCK_OFFSET.dy) * scaleY - PET_FEET.y))
+  // 反证：如果错误地忽略 scale（按 scale=1 算），结果必然不同
+  const unscaled = computeDockPosition({ ...payload, vw: 0, vh: 0 }, contentBounds, null, PET_WINDOW)
+  assert.notEqual(pos.x, unscaled.x)
+  assert.notEqual(pos.y, unscaled.y)
+})
+
+test('computeDockPosition：结果 clamp 到目标显示器 workArea', () => {
+  const contentBounds = { x: 0, y: 0, width: 1200, height: 800 }
+  // 输入框贴到视口最右下 → 算出的窗口会超出 workArea
+  const payload = {
+    visible: true,
+    x: 1100,
+    y: 790,
+    width: 100,
+    height: 10,
+    vw: 1200,
+    vh: 800,
+    screenX: 0,
+    screenY: 0
+  }
+  const workArea = { x: 0, y: 0, width: 1200, height: 640 }
+  const raw = computeDockPosition(payload, contentBounds, null, PET_WINDOW)
+  const clamped = computeDockPosition(payload, contentBounds, workArea, PET_WINDOW)
+  assert.ok(raw.x > workArea.x + workArea.width - PET_WINDOW.width, '原始值确实越界')
+  assert.ok(raw.y > workArea.y + workArea.height - PET_WINDOW.height, '原始值确实越界')
+  assert.ok(clamped.x <= workArea.x + workArea.width - PET_WINDOW.width)
+  assert.ok(clamped.y <= workArea.y + workArea.height - PET_WINDOW.height)
+  assert.equal(clamped.x, 1200 - PET_WINDOW.width)
+  assert.equal(clamped.y, 640 - PET_WINDOW.height)
+
+  // 左上越界同样 clamp
+  const topLeft = computeDockPosition(
+    { ...payload, x: 0, y: 0, width: 0, height: 0 },
+    contentBounds,
+    { x: 100, y: 100, width: 1440, height: 900 },
+    PET_WINDOW
+  )
+  assert.ok(topLeft.x >= 100)
+  assert.ok(topLeft.y >= 100)
+})
+
+test('resolveDockOrigin：contentBounds 为权威；仅不可用时回退上报 screenX/screenY', () => {
+  const contentBounds = { x: 100, y: 50, width: 1200, height: 800 }
+  const base = { visible: true, x: 200, y: 600, width: 800, height: 60, vw: 1200, vh: 800 }
+  // 权威分支：即使上报的 screenX/screenY 不同（比如旧值），也以 contentBounds 为准
+  assert.deepEqual(resolveDockOrigin({ ...base, screenX: 999, screenY: 888 }, contentBounds), {
+    x: 100,
+    y: 50,
+    healed: false
+  })
+  // 权威分支：缺少 screenX/screenY 也不受影响
+  assert.deepEqual(resolveDockOrigin(base, contentBounds), { x: 100, y: 50, healed: false })
+  // 回退分支：contentBounds 不可用（宽高 ≤ 0 / 非有限）→ 用上报值
+  const badBounds = { x: 0, y: 0, width: 0, height: 0 }
+  assert.equal(isUsableContentBounds(contentBounds), true)
+  assert.equal(isUsableContentBounds(badBounds), false)
+  assert.equal(isUsableContentBounds({ x: NaN, y: 0, width: 100, height: 100 }), false)
+  assert.deepEqual(resolveDockOrigin({ ...base, screenX: 300, screenY: 200 }, badBounds), {
+    x: 300,
+    y: 200,
+    healed: true
+  })
+  // P2-1：回退分支里缺失/NaN 的 screenX/screenY 不得被当成 0,0 原点
+  const originKnownBadBounds = { x: 100, y: 50, width: 0, height: 0 }
+  assert.deepEqual(resolveDockOrigin({ ...base, screenX: null, screenY: null }, originKnownBadBounds), {
+    x: 100,
+    y: 50,
+    healed: false
+  })
+  assert.deepEqual(resolveDockOrigin({ ...base, screenX: NaN, screenY: NaN }, originKnownBadBounds), {
+    x: 100,
+    y: 50,
+    healed: false
+  })
+  // 上报 0,0 而 contentBounds 原点非 0,0 → 视为无效上报，不用它
+  assert.deepEqual(resolveDockOrigin({ ...base, screenX: 0, screenY: 0 }, originKnownBadBounds), {
+    x: 100,
+    y: 50,
+    healed: false
+  })
+  // computeDockPosition 透传 healed 并用回退原点计算
+  const healedPos = computeDockPosition({ ...base, screenX: 200, screenY: 150 }, badBounds, null, PET_WINDOW)
+  assert.equal(healedPos.healed, true)
+  assert.equal(healedPos.x, Math.round(200 + (200 + 800 + DOCK_OFFSET.dx) - PET_FEET.x))
+  assert.equal(healedPos.y, Math.round(150 + (600 + DOCK_OFFSET.dy) - PET_FEET.y))
+})
+
+test('P2-1：isDockPayloadUsable 拒绝 visible:true 但尺寸/视口为 0 的载荷', () => {
+  const ok = { visible: true, x: 10, y: 10, width: 100, height: 40, vw: 1200, vh: 800 }
+  assert.equal(isDockPayloadUsable(ok), true)
+  assert.equal(isDockPayloadUsable({ ...ok, visible: false }), false)
+  assert.equal(isDockPayloadUsable({ ...ok, width: 0 }), false)
+  assert.equal(isDockPayloadUsable({ ...ok, height: 0 }), false)
+  assert.equal(isDockPayloadUsable({ ...ok, vw: 0 }), false)
+  assert.equal(isDockPayloadUsable({ ...ok, vh: 0 }), false)
+  assert.equal(isDockPayloadUsable(null), false)
+})
+
+test('shouldMovePet：Δ<1px 不调系统 API，≥1px 才移动', () => {
+  assert.equal(shouldMovePet({ x: 100, y: 100 }, { x: 100, y: 100 }), false)
+  assert.equal(shouldMovePet({ x: 100, y: 100 }, { x: 100.9, y: 100 }), false)
+  assert.equal(shouldMovePet({ x: 100, y: 100 }, { x: 100, y: 100.9 }), false)
+  assert.equal(shouldMovePet({ x: 100, y: 100 }, { x: 101, y: 100 }), true)
+  assert.equal(shouldMovePet({ x: 100, y: 100 }, { x: 100, y: 99 }), true)
+  assert.equal(DOCK_MOVE_EPSILON, 1)
+})
+
+test('shouldDockShow 真值表：6 个条件全满足才显示', () => {
+  const keys = ['userVisible', 'dock', 'composerVisible', 'windowVisible', 'windowMinimized', 'windowFocused']
+  // windowMinimized 是反向条件：true 表示最小化（应隐藏）
+  for (let mask = 0; mask < 64; mask += 1) {
+    const state = {}
+    keys.forEach((key, i) => {
+      state[key] = Boolean((mask >> i) & 1)
+    })
+    const expected =
+      state.userVisible &&
+      state.dock &&
+      state.composerVisible &&
+      state.windowVisible &&
+      state.windowMinimized === false &&
+      state.windowFocused
+    assert.equal(shouldDockShow(state), expected, `mask=${mask} ${JSON.stringify(state)}`)
+  }
+  // 每个条件都是必要的：只翻转一个条件 → 从 true 变 false
+  const allGood = {
+    userVisible: true,
+    dock: true,
+    composerVisible: true,
+    windowVisible: true,
+    windowMinimized: false,
+    windowFocused: true
+  }
+  assert.equal(shouldDockShow(allGood), true)
+  assert.equal(shouldDockShow({ ...allGood, userVisible: false }), false, '用户手动隐藏优先')
+  assert.equal(shouldDockShow({ ...allGood, dock: false }), false)
+  assert.equal(shouldDockShow({ ...allGood, composerVisible: false }), false)
+  assert.equal(shouldDockShow({ ...allGood, windowVisible: false }), false)
+  assert.equal(shouldDockShow({ ...allGood, windowMinimized: true }), false)
+  assert.equal(shouldDockShow({ ...allGood, windowFocused: false }), false)
+  assert.equal(shouldDockShow(), false, '缺省参数一律不显示')
+})
+
+test('变异自证：去掉 windowFocused 条件的错误实现会被真值表抓到', () => {
+  const mutated = (state = {}) =>
+    Boolean(
+      state.userVisible === true &&
+        state.dock === true &&
+        state.composerVisible === true &&
+        state.windowVisible === true &&
+        state.windowMinimized !== true
+      // 故意漏掉 windowFocused
+    )
+  const allGood = {
+    userVisible: true,
+    dock: true,
+    composerVisible: true,
+    windowVisible: true,
+    windowMinimized: false,
+    windowFocused: true
+  }
+  const unfocused = { ...allGood, windowFocused: false }
+  assert.equal(shouldDockShow(unfocused), false)
+  assert.equal(mutated(unfocused), true, '变异实现会在失焦时误显示')
+  assert.notEqual(mutated(unfocused), shouldDockShow(unfocused))
+
+  // 坐标公式变异：忘记减去 PET_FEET 会被断言抓到
+  const mutatedPos = (payload, bounds) => ({
+    x: Math.round(bounds.x + (payload.x + payload.width + DOCK_OFFSET.dx)),
+    y: Math.round(bounds.y + (payload.y + DOCK_OFFSET.dy))
+  })
+  const bounds = { x: 100, y: 50, width: 1200, height: 800 }
+  const payload = { x: 200, y: 600, width: 800, height: 60, vw: 1200, vh: 800, screenX: 100, screenY: 50 }
+  const real = computeDockPosition(payload, bounds, null, PET_WINDOW)
+  const bad = mutatedPos(payload, bounds)
+  assert.notEqual(bad.x, real.x)
+  assert.equal(bad.x - real.x, PET_FEET.x)
+})
+
+test('输入框可见性：rect 过小 / checkVisibility=false / 出视口 → 不可见', () => {
+  const base = { x: 100, y: 500, width: 600, height: 80, vw: 1200, vh: 800, checkVisible: true }
+  assert.equal(isComposerVisible(base), true)
+  assert.equal(isComposerVisible({ ...base, width: COMPOSER_MIN_SIZE - 1 }), false)
+  assert.equal(isComposerVisible({ ...base, height: COMPOSER_MIN_SIZE - 1 }), false)
+  assert.equal(isComposerVisible({ ...base, width: COMPOSER_MIN_SIZE, height: COMPOSER_MIN_SIZE }), true)
+  // 非激活项目层：rect 非零但 visibility:hidden
+  assert.equal(isComposerVisible({ ...base, checkVisible: false }), false)
+  assert.equal(isComposerVisible({ ...base, checkVisible: null }), true)
+  // 与视口无交集
+  assert.equal(isComposerVisible({ ...base, x: -700 }), false)
+  assert.equal(isComposerVisible({ ...base, y: -100 }), false)
+  assert.equal(isComposerVisible({ ...base, x: 1200 }), false)
+  assert.equal(isComposerVisible({ ...base, y: 800 }), false)
+  assert.equal(isComposerVisible({ ...base, x: 1199 }), true)
+  // 非法输入
+  assert.equal(isComposerVisible(null), false)
+  assert.equal(isComposerVisible({ ...base, width: NaN }), false)
+  assert.equal(isComposerVisible({ ...base, vw: 0, vh: 0 }), false)
+})
+
+test('pickComposer：多候选（分屏）优先包含 activeElement 的可见候选，否则第一个可见', () => {
+  const candidates = [
+    { visible: false, focused: true, id: 'hidden-focused' },
+    { visible: true, focused: false, id: 'a' },
+    { visible: true, focused: true, id: 'b' }
+  ]
+  assert.equal(pickComposer(candidates), 2, '优先可见且聚焦的候选')
+  assert.equal(pickComposer([{ visible: false, focused: true }, { visible: true, focused: false }, { visible: true, focused: false }]), 1)
+  assert.equal(pickComposer([{ visible: false, focused: false }, { visible: false, focused: true }]), -1)
+  assert.equal(pickComposer([]), -1)
+  assert.equal(pickComposer(null), -1)
+})
+
+test('composerPayloadChanged：仅 rect 变化 > 0.5px 或可见性翻转才算变化', () => {
+  const env = { vw: 1200, vh: 800, screenX: 0, screenY: 0, dpr: 2 }
+  const p1 = buildComposerPayload({ visible: true, x: 100, y: 500, width: 600, height: 80 }, env)
+  assert.equal(p1.visible, true)
+  assert.equal(p1.dpr, 2)
+  assert.equal(composerPayloadChanged(p1, { ...p1 }), false)
+  assert.equal(composerPayloadChanged(p1, { ...p1, x: 100.4 }), false, '0.4px 抖动不触发 IPC')
+  assert.equal(composerPayloadChanged(p1, { ...p1, x: 100.6 }), true, '> 0.5px 才发 IPC')
+  assert.equal(composerPayloadChanged(p1, { ...p1, width: 601 }), true)
+  assert.equal(composerPayloadChanged(p1, emptyComposerPayload(env)), true, '可见性翻转必发')
+  const hidden = emptyComposerPayload(env)
+  assert.equal(hidden.visible, false)
+  assert.equal(composerPayloadChanged(hidden, { ...hidden }), false)
+  assert.equal(composerPayloadChanged(null, p1), true, '首次上报必发')
+  assert.equal(COMPOSER_CHANGE_EPSILON, 0.5)
+  // buildComposerPayload(null) 也产出不可见载荷
+  assert.equal(buildComposerPayload(null, env).visible, false)
+})
+
+test('composerPayloadChanged：只有 screenX/screenY 变化（主窗口被拖动）也必须返回 true', () => {
+  const env = { vw: 1200, vh: 800, screenX: 100, screenY: 50, dpr: 1 }
+  const p0 = buildComposerPayload({ visible: true, x: 200, y: 600, width: 800, height: 60 }, env)
+  const p1 = buildComposerPayload({ visible: true, x: 200, y: 600, width: 800, height: 60 }, {
+    ...env,
+    screenX: 150
+  })
+  // 相对 rect / 视口尺寸完全一致，只有 screenX 变了
+  assert.equal(p0.x, p1.x)
+  assert.equal(p0.width, p1.width)
+  assert.equal(p1.screenX, 150)
+  assert.equal(composerPayloadChanged(p0, p1), true, '主窗口拖动后 renderer 必须重发 payload')
+  assert.equal(composerPayloadChanged(p0, { ...p0, screenY: 80 }), true, 'screenY 变化同样必须重发')
+  // 变异自证：把 screenX/screenY 从比较字段里去掉的错误实现会漏发
+  const mutatedChanged = (prev, next) => {
+    if (!prev || !next) return true
+    if (prev.visible !== next.visible) return true
+    if (!next.visible) return false
+    for (const key of ['x', 'y', 'width', 'height', 'vw', 'vh']) {
+      if (Math.abs(Number(prev[key]) - Number(next[key])) > COMPOSER_CHANGE_EPSILON) return true
+    }
+    return false
+  }
+  assert.equal(mutatedChanged(p0, p1), false, '去掉 screenX/screenY 比较的变异实现会漏报')
+  assert.notEqual(mutatedChanged(p0, p1), composerPayloadChanged(p0, p1))
+})
+
+test('渲染层纯逻辑常量：选择器优先级 / 轮询兜底间隔', () => {
+  assert.deepEqual(COMPOSER_SELECTORS, [
+    '[data-mir-composer-box]',
+    '.composer-box',
+    '[data-mir-composer]',
+    '.composer'
+  ])
+  assert.equal(DOCK_POLL_MIN_MS, 80)
+})
+
+test('静态接线：plugin.json 声明渲染入口 + 破缓存 shim + 零 Vue/Pinia + 主进程通道齐备', () => {
+  assert.equal(manifest.main, 'src/renderer.js')
+  const shim = readFileSync(join(ROOT, 'src', 'renderer.js'), 'utf8')
+  assert.ok(/import\(entryUrl\)/.test(shim), 'renderer.js 必须走带 ?t= 的动态 import 破缓存')
+  assert.ok(shim.includes('?t=${Date.now()}'), 'renderer.js 必须拼 ?t= 时间戳')
+  assert.ok(shim.includes("export function activate") && shim.includes("export function deactivate"))
+
+  const app = stripComments(readFileSync(join(ROOT, 'src', 'renderer-app.js'), 'utf8'))
+  assert.ok(!/from ['"]vue['"]/.test(app) && !/from ['"]pinia['"]/.test(app), '渲染入口不得 import Vue/Pinia')
+  assert.ok(app.includes('checkVisibility') && app.includes('visibilityProperty: true'), '必须用 checkVisibility 判可见性')
+  assert.ok(app.includes('ResizeObserver') && app.includes('visibilitychange'), '触发源必须含 ResizeObserver + visibilitychange')
+  assert.ok(app.includes('requestAnimationFrame'), '必须有 rAF 轮询兜底')
+  assert.ok(app.includes('composer-rect') && app.includes('dock-enabled') && app.includes('dock-hello'))
+
+  // 主进程侧：IPC 通道 / store 键 / 统一判定入口 / 事件节流
+  for (const channel of ['composer-rect', 'dock-enabled', 'dock-hello']) {
+    assert.ok(mainSource.includes(`'${channel}'`), `main.js 缺少通道 ${channel}`)
+  }
+  assert.equal(STORE_DOCK_KEY, 'dock')
+  assert.ok(mainSource.includes('getContentBounds'), '必须用主窗口内容区（不是 getBounds）')
+  assert.ok(mainSource.includes('getDisplayNearestPoint'), '必须按主窗口中心找显示器 workArea')
+  assert.ok(mainSource.includes('win.setPosition(target.x, target.y, false)'), '定位用 setPosition(x, y, false)')
+  assert.ok(mainSource.includes('removeAllListeners'), 'teardown 需注销新增 IPC 监听')
+  assert.ok(mainSource.includes('evaluateDockVisibility'), '统一判定入口')
+  assert.ok(mainSource.includes('bindMainWindowEvents'))
+  assert.equal(DOCK_COMPOSER_HIDE_MS, 100)
+  assert.equal(DOCK_BLUR_HIDE_MS, 120)
+  assert.equal(DOCK_WINDOW_EVENT_THROTTLE_MS, 16)
+})
+
+test('托盘菜单：dock 开启时「回到默认位置」置灰，dock 勾选态跟随', () => {
+  const template = buildTrayMenuTemplate({ dock: true })
+  const byId = Object.fromEntries(template.filter((item) => item.id).map((item) => [item.id, item]))
+  assert.equal(byId['dock-composer'].checked, true)
+  assert.equal(byId['reset-position'].enabled, false)
+})
+
+/* -------------------------------------------------------------------------- */
+/* 主进程 dock 运行时（假 electron stub，不建真窗）                            */
+/* -------------------------------------------------------------------------- */
+
+function createFakeElectron() {
+  const state = {
+    ipcHandlers: new Map(),
+    ipcSent: [],
+    trayTemplates: [],
+    createdWindows: []
+  }
+  class FakeWebContents {
+    constructor() { this._listeners = new Map() }
+    on(event, fn) { this._listeners.set(event, fn) }
+    send(channel, ...args) { state.ipcSent.push({ channel, args }) }
+  }
+  class FakeBrowserWindow {
+    constructor(options = {}) {
+      this.options = options
+      this._bounds = { x: options.x ?? 0, y: options.y ?? 0, width: options.width, height: options.height }
+      this._contentBounds = { ...this._bounds }
+      this._visible = options.show === true
+      this._destroyed = false
+      this._minimized = false
+      this._focused = true
+      this._listeners = new Map()
+      this.webContents = new FakeWebContents()
+      this.setPositionCalls = []
+      this.showInactiveCalls = 0
+      this.hideCalls = 0
+      state.createdWindows.push(this)
+    }
+    static getAllWindows() { return state.createdWindows.filter((w) => !w.isDestroyed()) }
+    isDestroyed() { return this._destroyed }
+    destroy() { this._destroyed = true }
+    on(event, fn) { if (!this._listeners.has(event)) this._listeners.set(event, []); this._listeners.get(event).push(fn) }
+    once(event, fn) { this.on(event, fn) }
+    removeListener(event, fn) {
+      const list = this._listeners.get(event) || []
+      const i = list.indexOf(fn)
+      if (i >= 0) list.splice(i, 1)
+    }
+    emit(event, ...args) { for (const fn of [...(this._listeners.get(event) || [])]) fn(...args) }
+    setIgnoreMouseEvents() {}
+    setVisibleOnAllWorkspaces() {}
+    setAlwaysOnTop() {}
+    loadFile() { return Promise.resolve() }
+    showInactive() { this._visible = true; this.showInactiveCalls += 1 }
+    hide() { this._visible = false; this.hideCalls += 1 }
+    isVisible() { return this._visible }
+    isMinimized() { return this._minimized }
+    isFocused() { return this._focused }
+    getPosition() { return [this._bounds.x, this._bounds.y] }
+    setPosition(x, y) { this._bounds = { ...this._bounds, x, y }; this.setPositionCalls.push({ x, y }) }
+    getBounds() { return { ...this._bounds } }
+    getContentBounds() { return { ...this._contentBounds } }
+  }
+  class FakeTray {
+    setToolTip() {}
+    setContextMenu(menu) { state.trayTemplates.push(menu) }
+    destroy() {}
+  }
+  const electron = {
+    BrowserWindow: FakeBrowserWindow,
+    Tray: FakeTray,
+    Menu: { buildFromTemplate: (template) => template },
+    nativeImage: { createFromDataURL: () => ({ setTemplateImage() {} }) },
+    ipcMain: { removeAllListeners: (channel) => state.ipcHandlers.delete(channel) },
+    app: { on() {}, removeListener() {} },
+    screen: {
+      getAllDisplays: () => [{ primary: true, workArea: { x: 0, y: 0, width: 1440, height: 900 } }],
+      getCursorScreenPoint: () => ({ x: 0, y: 0 }),
+      getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } })
+    }
+  }
+  return { electron, state }
+}
+
+function createFakeCtx() {
+  const store = new Map()
+  const handlers = new Map()
+  const sent = []
+  return {
+    store,
+    handlers,
+    sent,
+    ctx: {
+      paths: { pluginDir: ROOT },
+      logger: { info() {}, warn() {}, error() {} },
+      store: {
+        get: (key) => store.get(`plugin:mir-pet:${key}`),
+        set: (key, value) => store.set(`plugin:mir-pet:${key}`, value)
+      },
+      ipc: {
+        registerOn: (channel, fn) => handlers.set(`plugin:mir-pet:${channel}`, fn),
+        registerHandler: (channel, fn) => handlers.set(`plugin:mir-pet:${channel}`, fn),
+        send: (channel, ...args) => sent.push({ channel, args })
+      },
+      onDispose: () => {}
+    }
+  }
+}
+
+test('主进程运行：dock 开关 → 输入框上报 → 显示/定位/隐藏/关闭还原（假 electron）', async () => {
+  const { activate, deactivate, getPetRuntime, STORE_DOCK_KEY } = await import('../src/main.js')
+  const { electron, state } = createFakeElectron()
+  // 先造一个「MIR 主窗口」，再把主窗口内容区设成与宠物窗口不同的坐标
+  const mainWin = new electron.BrowserWindow({ x: 100, y: 50, width: 1200, height: 800 })
+  mainWin._contentBounds = { x: 100, y: 50, width: 1200, height: 800 }
+  mainWin._visible = true
+  const fake = createFakeCtx()
+  await activate(fake.ctx, { electron, pluginDir: ROOT })
+  try {
+    const rt0 = getPetRuntime()
+    assert.equal(rt0.dock, false)
+    assert.equal(rt0.hasWindow, true)
+    const petWin = state.createdWindows.find((w) => w !== mainWin)
+    assert.ok(petWin, '宠物窗口已创建')
+
+    // 托盘菜单点「吸附到输入框」
+    const menu = state.trayTemplates[state.trayTemplates.length - 1]
+    const dockItem = menu.find((item) => item.id === 'dock-composer')
+    assert.equal(dockItem.checked, false)
+    dockItem.click()
+    assert.equal(fake.store.get('plugin:mir-pet:dock'), true)
+    assert.equal(STORE_DOCK_KEY, 'dock')
+    assert.ok(fake.sent.some((m) => m.channel === 'dock-enabled' && m.args[0] === true), '切换后必须广播 dock-enabled')
+    assert.equal(getPetRuntime().dock, true)
+    // P2-2：从自由模式切到 dock 的瞬间先隐藏，等首个 composer-rect 到达（不闪跳）
+    assert.equal(petWin.isVisible(), false, '开启 dock 瞬间先 hide，等首个输入框上报')
+    assert.ok(petWin.hideCalls >= 1)
+    // 还没有输入框上报 → 不显示
+    assert.equal(getPetRuntime().composerVisible, false)
+    assert.equal(getPetRuntime().dockShouldShow, false)
+    assert.equal(petWin.isVisible(), false)
+    // 托盘菜单重建后 reset-position 置灰 + dock 勾选
+    const menu2 = state.trayTemplates[state.trayTemplates.length - 1]
+    assert.equal(menu2.find((i) => i.id === 'dock-composer').checked, true)
+    assert.equal(menu2.find((i) => i.id === 'reset-position').enabled, false)
+
+    // 渲染层上报输入框可见（composer-rect 载荷）
+    const rectHandler = fake.handlers.get('plugin:mir-pet:composer-rect')
+    assert.ok(rectHandler, '主进程必须注册 composer-rect 监听')
+    rectHandler({ visible: true, x: 200, y: 600, width: 800, height: 60, vw: 1200, vh: 800, screenX: 100, screenY: 50, dpr: 1 })
+    assert.equal(getPetRuntime().composerVisible, true)
+    assert.equal(getPetRuntime().dockShouldShow, true)
+    assert.equal(petWin.isVisible(), true, '输入框可见 → 立即 showInactive')
+    assert.equal(petWin.showInactiveCalls, 1)
+    // 期望位置：feetX = 100+(200+800-10)=1090 → x=1006；feetY=50+(600+6)=656 → y=474
+    assert.deepEqual(petWin.setPositionCalls.at(-1), { x: 1006, y: 474 })
+    assert.deepEqual(getPetRuntime().dockTarget, { x: 1006, y: 474 })
+
+    // 相同坐标再上报一次：Δ=0 不再调 setPosition（幂等）
+    const callsBefore = petWin.setPositionCalls.length
+    rectHandler({ visible: true, x: 200, y: 600, width: 800, height: 60, vw: 1200, vh: 800, screenX: 100, screenY: 50, dpr: 1 })
+    assert.equal(petWin.setPositionCalls.length, callsBefore)
+
+    // 主窗口被拖动（contentBounds.x 100 → 150）：只 emit move，不需要 renderer 重发，
+    // 宠物必须按 contentBounds 跟手（不能被旧 screenX 的「自愈」钉在 1006）
+    mainWin._contentBounds = { x: 150, y: 50, width: 1200, height: 800 }
+    mainWin.emit('move')
+    await new Promise((r) => setTimeout(r, 40))
+    assert.deepEqual(petWin.setPositionCalls.at(-1), { x: 1056, y: 474 }, 'move 后宠物 x 跟随 +50')
+    assert.deepEqual(getPetRuntime().dockTarget, { x: 1056, y: 474 })
+    // 再把主窗口挪回去，宠物跟回 1006
+    mainWin._contentBounds = { x: 100, y: 50, width: 1200, height: 800 }
+    mainWin.emit('move')
+    await new Promise((r) => setTimeout(r, 40))
+    assert.deepEqual(petWin.setPositionCalls.at(-1), { x: 1006, y: 474 })
+
+    // P2-1：visible:true 但 width/height/vw/vh 全 0 的脏载荷 → 视为不可见，不甩到工作区左上角
+    const callsBeforeDirty = petWin.setPositionCalls.length
+    rectHandler({ visible: true, x: 0, y: 0, width: 0, height: 0, vw: 0, vh: 0 })
+    assert.equal(getPetRuntime().composerVisible, false)
+    assert.equal(petWin.setPositionCalls.length, callsBeforeDirty)
+    // P2-1：缺失 screenX/screenY 的载荷不得把宠物甩到错误位置（contentBounds 仍是权威锚点）
+    rectHandler({ visible: true, x: 200, y: 600, width: 800, height: 60, vw: 1200, vh: 800 })
+    assert.deepEqual(petWin.setPositionCalls.at(-1), { x: 1006, y: 474 })
+
+    // dock 期间忽略拖拽
+    fake.handlers.get('plugin:mir-pet:drag-start')({ x: 1, y: 1 })
+    assert.equal(getPetRuntime().dragging, false, 'dock 期间 dragStart 直接 return')
+    // dock 期间不覆盖用户自由位置：先写一个自由位置，再切 dock 关，应回到它
+    fake.store.set('plugin:mir-pet:pos', { x: 300, y: 400 })
+
+    // 输入框不可见 → 100ms 去抖后隐藏
+    rectHandler({ visible: false, x: 0, y: 0, width: 0, height: 0, vw: 1200, vh: 800, screenX: 100, screenY: 50, dpr: 1 })
+    assert.equal(petWin.isVisible(), true, '去抖窗口内不立刻隐藏（避免切 Tab 闪烁）')
+    await new Promise((r) => setTimeout(r, 160))
+    assert.equal(petWin.isVisible(), false, '~100ms 后隐藏')
+    // 恢复可见 → 立即显示
+    rectHandler({ visible: true, x: 200, y: 600, width: 800, height: 60, vw: 1200, vh: 800, screenX: 100, screenY: 50, dpr: 1 })
+    assert.equal(petWin.isVisible(), true)
+
+    // 主窗口失焦 → 120ms 去抖后隐藏；重新聚焦立刻显示
+    mainWin._focused = false
+    mainWin.emit('blur')
+    assert.equal(petWin.isVisible(), true, '失焦去抖窗口内不隐藏')
+    await new Promise((r) => setTimeout(r, 180))
+    assert.equal(petWin.isVisible(), false, '~120ms 后因失焦隐藏')
+    mainWin._focused = true
+    mainWin.emit('focus')
+    assert.equal(petWin.isVisible(), true, 'focus 且 composer 可见立刻显示')
+
+    // 用户手动隐藏（rt.visible=false）优先于 dock
+    fake.handlers.get('plugin:mir-pet:pointer')(false)
+    const menu3 = state.trayTemplates[state.trayTemplates.length - 1]
+    menu3.find((i) => i.id === 'toggle-visible').click()
+    assert.equal(petWin.isVisible(), false)
+    assert.equal(getPetRuntime().visible, false)
+    assert.equal(getPetRuntime().dockShouldShow, false)
+    // 手动显示回来
+    const menu4 = state.trayTemplates[state.trayTemplates.length - 1]
+    menu4.find((i) => i.id === 'toggle-visible').click()
+    assert.equal(petWin.isVisible(), true)
+
+    // 关闭 dock：窗口挪回保存的自由位置 { x: 300, y: 400 }，并恢复原显隐逻辑
+    const menu5 = state.trayTemplates[state.trayTemplates.length - 1]
+    menu5.find((i) => i.id === 'dock-composer').click()
+    assert.equal(getPetRuntime().dock, false)
+    assert.ok(fake.sent.some((m) => m.channel === 'dock-enabled' && m.args[0] === false))
+    assert.deepEqual(petWin.getPosition(), [300, 400])
+    assert.equal(petWin.isVisible(), true)
+    assert.equal(getPetRuntime().dockTarget, null)
+    // dock 关闭后拖拽重新生效
+    fake.handlers.get('plugin:mir-pet:drag-start')({ x: 10, y: 10 })
+    assert.equal(getPetRuntime().dragging, true)
+    fake.handlers.get('plugin:mir-pet:drag-end')()
+    assert.equal(getPetRuntime().dragging, false)
+
+    // dock-hello 回报当前开关
+    const beforeHello = fake.sent.filter((m) => m.channel === 'dock-enabled').length
+    fake.handlers.get('plugin:mir-pet:dock-hello')()
+    assert.equal(fake.sent.filter((m) => m.channel === 'dock-enabled').length, beforeHello + 1)
+
+    // 再次开启 dock 后点「退出宠物」：输入框上报不得把窗口复活
+    const menu6 = state.trayTemplates[state.trayTemplates.length - 1]
+    menu6.find((i) => i.id === 'dock-composer').click()
+    assert.equal(getPetRuntime().dock, true)
+    const menu7 = state.trayTemplates[state.trayTemplates.length - 1]
+    menu7.find((i) => i.id === 'quit').click()
+    assert.equal(getPetRuntime().hasWindow, false, '退出宠物销毁窗口')
+    const windowsBefore = state.createdWindows.length
+    rectHandler({ visible: true, x: 200, y: 600, width: 800, height: 60, vw: 1200, vh: 800, screenX: 100, screenY: 50, dpr: 1 })
+    mainWin.emit('focus')
+    assert.equal(state.createdWindows.length, windowsBefore, 'enabled=false 后 dock 不得复活宠物窗口')
+    assert.equal(getPetRuntime().dockShouldShow, true, '纯判定仍为 true，但入口被 enabled 拦住')
+  } finally {
+    deactivate()
+  }
 })

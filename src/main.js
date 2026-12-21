@@ -32,11 +32,15 @@ import {
   DEFAULT_MARGIN,
   PET_WINDOW,
   computeDefaultPosition,
+  computeDockPosition,
   computeDragGrabOffset,
   hitTestPet,
+  isDockPayloadUsable,
   pointInRect,
   positionForDrag,
-  resolveInitialPosition
+  resolveInitialPosition,
+  shouldDockShow,
+  shouldMovePet
 } from './geometry.js'
 
 export const PLUGIN_ID = 'mir-pet'
@@ -45,6 +49,7 @@ export const PLUGIN_ID = 'mir-pet'
 export const STORE_POS_KEY = 'pos'
 export const STORE_ENABLED_KEY = 'enabled'
 export const STORE_SKIN_KEY = 'skin'
+export const STORE_DOCK_KEY = 'dock'
 
 /** 可选的 6 套宠物形象（与 src/pet.html 的 data-skin 一一对应）。 */
 export const PET_SKINS = [
@@ -67,13 +72,23 @@ export const PET_CHANNELS = {
   hitbox: 'hitbox',
   dragStart: 'drag-start',
   dragEnd: 'drag-end',
-  skin: 'skin'
+  skin: 'skin',
+  composerRect: 'composer-rect',
+  dockEnabled: 'dock-enabled',
+  dockHello: 'dock-hello'
 }
 
 /** 拖拽时跟随鼠标的轮询间隔（ms）。 */
 export const DRAG_POLL_MS = 16
 /** 点击穿透的兜底轮询间隔（ms）：只负责把 ignore 重新打开，不负责关闭。 */
 export const POINTER_POLL_MS = 400
+
+/** 吸附模式：输入框消失后延迟隐藏（ms），避免快速切 Tab 闪烁。 */
+export const DOCK_COMPOSER_HIDE_MS = 100
+/** 吸附模式：主窗口失焦后延迟隐藏（ms），避免点托盘/菜单闪隐。 */
+export const DOCK_BLUR_HIDE_MS = 120
+/** 吸附模式：主窗口 move/resize 等事件的重算节流（ms）。 */
+export const DOCK_WINDOW_EVENT_THROTTLE_MS = 16
 
 /** 16×16 托盘图标（内联 PNG，macOS 走 template image，不引外部资源文件）。 */
 export const TRAY_ICON_DATA_URL =
@@ -126,9 +141,11 @@ export function buildTrayMenuTemplate(options = {}) {
     alwaysOnTop = true,
     clickThrough = true,
     skin = DEFAULT_SKIN,
+    dock = false,
     onToggleVisible,
     onToggleAlwaysOnTop,
     onToggleClickThrough,
+    onToggleDock,
     onSelectSkin,
     onResetPosition,
     onOpenMir,
@@ -168,8 +185,17 @@ export function buildTrayMenuTemplate(options = {}) {
       click: onToggleClickThrough
     },
     {
+      id: 'dock-composer',
+      label: '吸附到输入框',
+      type: 'checkbox',
+      checked: dock === true,
+      click: onToggleDock
+    },
+    {
+      // dock 开启时窗口位置由输入框决定，回到默认位置无意义 → 置灰
       id: 'reset-position',
       label: '回到默认位置',
+      enabled: dock !== true,
       click: onResetPosition
     },
     { type: 'separator' },
@@ -254,6 +280,8 @@ function applyIgnoreMouse(rt) {
 }
 
 function savePosition(rt) {
+  // 吸附模式位置由输入框决定，不覆盖用户自由位置
+  if (rt.dock) return
   const win = rt.petWindow
   if (!win || win.isDestroyed()) return
   try {
@@ -344,6 +372,332 @@ function startDrag(rt, grabOffset) {
   rt.dragTimer.unref?.()
 }
 
+/** 归一化渲染进程上报的 composer-rect 载荷（防御非法值）。 */
+function normalizeComposerPayload(payload) {
+  const n = (value) => {
+    const num = Number(value)
+    return Number.isFinite(num) ? num : 0
+  }
+  // screenX/screenY 缺失/NaN 保留 null（不归一成 0，否则会被当成有效屏幕原点）
+  const coordOrNull = (value) => {
+    if (value === null || value === undefined) return null
+    const num = Number(value)
+    return Number.isFinite(num) ? num : null
+  }
+  if (!payload || typeof payload !== 'object') {
+    return {
+      visible: false,
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+      vw: 0,
+      vh: 0,
+      screenX: null,
+      screenY: null,
+      dpr: 1
+    }
+  }
+  const width = Math.max(0, n(payload.width))
+  const height = Math.max(0, n(payload.height))
+  const vw = Math.max(0, n(payload.vw))
+  const vh = Math.max(0, n(payload.vh))
+  // visible:true 时 width/height/vw/vh 必须 > 0，否则会算出 clamp 到工作区左上角的垃圾位置
+  const claimedVisible = payload.visible === true
+  const visible = claimedVisible && width > 0 && height > 0 && vw > 0 && vh > 0
+  return {
+    visible,
+    x: n(payload.x),
+    y: n(payload.y),
+    width,
+    height,
+    vw,
+    vh,
+    screenX: coordOrNull(payload.screenX),
+    screenY: coordOrNull(payload.screenY),
+    dpr: n(payload.dpr) || 1
+  }
+}
+
+function clearDockHideTimer(rt) {
+  if (rt.dockHideTimer) {
+    clearTimeout(rt.dockHideTimer)
+    rt.dockHideTimer = null
+  }
+}
+
+function clearDockTimers(rt) {
+  clearDockHideTimer(rt)
+  if (rt.dockEventTimer) {
+    clearTimeout(rt.dockEventTimer)
+    rt.dockEventTimer = null
+  }
+}
+
+/** 主窗口的可见/最小化/聚焦状态（拿不到时按 false 处理）。 */
+function readMainWindowState(rt) {
+  const main = rt.mainWindow && !rt.mainWindow.isDestroyed() ? rt.mainWindow : null
+  if (!main) return { visible: false, minimized: false, focused: false }
+  try {
+    return {
+      visible: main.isVisible() === true,
+      minimized: main.isMinimized() === true,
+      focused: main.isFocused() === true
+    }
+  } catch {
+    return { visible: false, minimized: false, focused: false }
+  }
+}
+
+/** 统一显隐判定入口（纯函数 shouldDockShow 的运行时接线）。 */
+function computeDockShouldShow(rt) {
+  if (!rt) return false
+  const main = readMainWindowState(rt)
+  return shouldDockShow({
+    userVisible: rt.visible === true,
+    dock: rt.dock === true,
+    composerVisible: Boolean(rt.lastComposer && rt.lastComposer.visible === true),
+    windowVisible: main.visible,
+    windowMinimized: main.minimized,
+    windowFocused: main.focused
+  })
+}
+
+function hideDockPet(rt) {
+  const win = rt.petWindow
+  if (!win || win.isDestroyed()) return
+  try {
+    if (win.isVisible()) win.hide()
+  } catch {
+    /* ignore */
+  }
+}
+
+/** 隐藏去抖时长：用户手动隐藏 / 最小化立刻藏；输入框消失 100ms、失焦 120ms。 */
+function dockHideDelay(rt) {
+  if (!rt.visible) return 0
+  if (!(rt.lastComposer && rt.lastComposer.visible === true)) return DOCK_COMPOSER_HIDE_MS
+  const main = readMainWindowState(rt)
+  if (!main.focused) return DOCK_BLUR_HIDE_MS
+  return 0
+}
+
+/** 吸附定位：宠物脚底贴在输入框右上角外侧（主窗口 contentBounds 原点 + workArea clamp）。 */
+function positionDock(rt) {
+  const win = rt.petWindow
+  const main = rt.mainWindow
+  if (!win || win.isDestroyed() || !main || main.isDestroyed()) return
+  const payload = rt.lastComposer
+  if (!isDockPayloadUsable(payload)) return
+  let contentBounds = null
+  try {
+    contentBounds = main.getContentBounds()
+  } catch {
+    contentBounds = null
+  }
+  if (!contentBounds) return
+  let workArea = null
+  try {
+    const center = {
+      x: contentBounds.x + contentBounds.width / 2,
+      y: contentBounds.y + contentBounds.height / 2
+    }
+    const display = rt.electron.screen.getDisplayNearestPoint(center)
+    workArea = display?.workArea || null
+  } catch {
+    workArea = null
+  }
+  const target = computeDockPosition(payload, contentBounds, workArea, PET_WINDOW)
+  rt.dockTarget = { x: target.x, y: target.y }
+  let current = null
+  try {
+    const [x, y] = win.getPosition()
+    current = { x, y }
+  } catch {
+    return
+  }
+  if (!shouldMovePet(current, target)) return
+  try {
+    win.setPosition(target.x, target.y, false)
+  } catch (err) {
+    rt.logger?.warn('dock setPosition failed:', err?.message ?? err)
+  }
+}
+
+/**
+ * 吸附模式统一判定入口：showPet / hidePet / resetPosition / 主窗口事件 / 输入框上报全部走这里。
+ * 与 rt.visible（用户手动显隐）解耦：shouldShow = rt.visible && dock && composer 可见 && 主窗口可见未最小化且聚焦。
+ */
+function evaluateDockVisibility(rt, { immediate = false } = {}) {
+  if (!rt || rt.disposed || !rt.dock) return
+  // 用户已「退出宠物」（enabled=false，窗口与托盘都销毁）：不得被输入框/窗口事件复活
+  if (rt.enabled === false) return
+  if (computeDockShouldShow(rt)) {
+    clearDockHideTimer(rt)
+    const win = rt.petWindow && !rt.petWindow.isDestroyed() ? rt.petWindow : ensurePetWindow(rt)
+    if (win && !win.isDestroyed()) {
+      try {
+        if (!win.isVisible()) win.showInactive()
+      } catch {
+        /* ignore */
+      }
+      positionDock(rt)
+    }
+    return
+  }
+  const win = rt.petWindow
+  if (!win || win.isDestroyed()) return
+  let winVisible = false
+  try {
+    winVisible = win.isVisible() === true
+  } catch {
+    winVisible = false
+  }
+  if (!winVisible) return
+  const delay = immediate ? 0 : dockHideDelay(rt)
+  if (delay <= 0) {
+    clearDockHideTimer(rt)
+    hideDockPet(rt)
+    return
+  }
+  if (rt.dockHideTimer) return
+  rt.dockHideTimer = setTimeout(() => {
+    rt.dockHideTimer = null
+    if (!rt || rt.disposed || !rt.dock) return
+    if (computeDockShouldShow(rt)) return
+    hideDockPet(rt)
+  }, delay)
+  rt.dockHideTimer.unref?.()
+}
+
+/** 主窗口 move/resize 等高频事件：16ms 节流重算（用缓存的 lastComposer，不需要 renderer 参与）。 */
+function scheduleDockWindowEval(rt) {
+  if (!rt || rt.disposed || !rt.dock) return
+  if (rt.dockEventTimer) return
+  rt.dockEventTimer = setTimeout(() => {
+    rt.dockEventTimer = null
+    if (!rt || rt.disposed || !rt.dock) return
+    evaluateDockVisibility(rt)
+  }, DOCK_WINDOW_EVENT_THROTTLE_MS)
+  rt.dockEventTimer.unref?.()
+}
+
+function disposeMainWindowEvents(rt) {
+  for (const off of rt.mainWinDisposers.splice(0)) {
+    try {
+      off()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function bindMainWindowEvents(rt, win) {
+  disposeMainWindowEvents(rt)
+  if (!win || win.isDestroyed()) return
+  const on = (event, handler) => {
+    try {
+      win.on(event, handler)
+      rt.mainWinDisposers.push(() => {
+        try {
+          win.removeListener(event, handler)
+        } catch {
+          /* ignore */
+        }
+      })
+    } catch {
+      /* ignore */
+    }
+  }
+  for (const event of [
+    'move',
+    'resize',
+    'minimize',
+    'restore',
+    'hide',
+    'show',
+    'enter-full-screen',
+    'leave-full-screen'
+  ]) {
+    on(event, () => scheduleDockWindowEval(rt))
+  }
+  // 聚焦立刻显示；失焦走去抖（点托盘/菜单不闪隐）
+  on('focus', () => {
+    if (rt.dock) evaluateDockVisibility(rt, { immediate: true })
+  })
+  on('blur', () => {
+    if (rt.dock) evaluateDockVisibility(rt)
+  })
+}
+
+/** 关闭 dock：窗口挪回用户保存的自由位置并恢复原显隐逻辑。 */
+function leaveDockMode(rt) {
+  const win = rt.petWindow && !rt.petWindow.isDestroyed() ? rt.petWindow : null
+  rt.dockTarget = null
+  if (win) {
+    const displays = safeDisplays(rt.electron.screen)
+    const position = resolveInitialPosition(readSavedPosition(rt), displays, PET_WINDOW, DEFAULT_MARGIN)
+    try {
+      win.setPosition(position.x, position.y, false)
+    } catch {
+      /* ignore */
+    }
+  }
+  if (rt.visible) {
+    const target = win || ensurePetWindow(rt)
+    if (target && !target.isDestroyed()) {
+      try {
+        target.showInactive()
+      } catch {
+        /* ignore */
+      }
+    }
+  } else if (win) {
+    try {
+      win.hide()
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/** 切换「吸附到输入框」：写 store → 广播 renderer → 重建托盘 → 立刻生效。 */
+function setDock(rt, on) {
+  const next = on === true
+  if (rt.dock === next) {
+    refreshTrayMenu(rt)
+    return
+  }
+  rt.dock = next
+  clearDockTimers(rt)
+  try {
+    rt.ctx.store.set(STORE_DOCK_KEY, next)
+  } catch {
+    /* ignore */
+  }
+  try {
+    rt.ctx.ipc.send(PET_CHANNELS.dockEnabled, next)
+  } catch {
+    /* ignore */
+  }
+  refreshTrayMenu(rt)
+  if (next) {
+    // 先清算旧坐标并隐藏窗口，等 renderer 发来首个 composer-rect 再走统一显隐判定（不闪跳）
+    rt.lastComposer = null
+    rt.dockTarget = null
+    const win = rt.petWindow
+    if (win && !win.isDestroyed()) {
+      try {
+        win.hide()
+      } catch {
+        /* ignore */
+      }
+    }
+  } else {
+    leaveDockMode(rt)
+  }
+}
+
 function destroyPetWindow(rt) {
   stopDrag(rt, { save: true })
   rt.pointerOnPet = false
@@ -398,7 +752,9 @@ function ensurePetWindow(rt) {
   win.webContents.on('did-finish-load', () => {
     if (win.isDestroyed()) return
     sendSkinToWindow(rt)
-    if (rt.visible) {
+    if (rt.dock) {
+      evaluateDockVisibility(rt, { immediate: true })
+    } else if (rt.visible) {
       try {
         win.showInactive()
       } catch {
@@ -415,6 +771,12 @@ function ensurePetWindow(rt) {
 
 function showPet(rt) {
   rt.visible = true
+  if (rt.dock) {
+    clearDockHideTimer(rt)
+    evaluateDockVisibility(rt, { immediate: true })
+    refreshTrayMenu(rt)
+    return
+  }
   const win = rt.petWindow && !rt.petWindow.isDestroyed() ? rt.petWindow : ensurePetWindow(rt)
   if (win && !win.isDestroyed()) {
     try {
@@ -428,6 +790,7 @@ function showPet(rt) {
 
 function hidePet(rt) {
   rt.visible = false
+  clearDockHideTimer(rt)
   const win = rt.petWindow
   if (win && !win.isDestroyed()) {
     try {
@@ -440,6 +803,8 @@ function hidePet(rt) {
 }
 
 function resetPosition(rt) {
+  // dock 开启时托盘项置灰，这里再兜一道
+  if (rt.dock) return
   const win = rt.petWindow
   if (!win || win.isDestroyed()) return
   const displays = safeDisplays(rt.electron.screen)
@@ -485,6 +850,7 @@ function refreshTrayMenu(rt) {
     alwaysOnTop: rt.alwaysOnTop,
     clickThrough: rt.clickThrough,
     skin: rt.skin,
+    dock: rt.dock,
     onToggleVisible: () => {
       if (rt.visible) hidePet(rt)
       else showPet(rt)
@@ -507,6 +873,7 @@ function refreshTrayMenu(rt) {
       applyIgnoreMouse(rt)
       refreshTrayMenu(rt)
     },
+    onToggleDock: () => setDock(rt, !rt.dock),
     onResetPosition: () => resetPosition(rt),
     onOpenMir: () => openMir(rt),
     onQuit: () => quitPet(rt)
@@ -574,7 +941,9 @@ function bindMainWindow(rt, win) {
   if (!win || win.isDestroyed() || win === rt.petWindow) return
   if (rt.mainWindow && !rt.mainWindow.isDestroyed()) return
   rt.mainWindow = win
+  bindMainWindowEvents(rt, win)
   win.once('closed', () => {
+    disposeMainWindowEvents(rt)
     if (rt.mainWindow === win) rt.mainWindow = null
     // 主窗口关闭：销毁宠物窗口，别破坏 MIR 的 window-all-closed / activate 语义
     destroyPetWindow(rt)
@@ -604,6 +973,12 @@ export async function activate(ctx, options = {}) {
     alwaysOnTop: true,
     clickThrough: true,
     skin: DEFAULT_SKIN,
+    dock: false,
+    lastComposer: null,
+    dockTarget: null,
+    dockHideTimer: null,
+    dockEventTimer: null,
+    mainWinDisposers: [],
     pointerOnPet: false,
     dragging: false,
     grabOffset: { x: 0, y: 0 },
@@ -620,6 +995,11 @@ export async function activate(ctx, options = {}) {
     rt.enabled = true
   }
   rt.skin = readSavedSkin(rt)
+  try {
+    rt.dock = ctx.store.get(STORE_DOCK_KEY) === true
+  } catch {
+    rt.dock = false
+  }
 
   // 1) 宠物页上报的指针状态 / 命中盒 / 拖拽
   ctx.ipc.registerOn(PET_CHANNELS.pointer, (payload) => {
@@ -638,6 +1018,8 @@ export async function activate(ctx, options = {}) {
   })
   ctx.ipc.registerOn(PET_CHANNELS.dragStart, (payload) => {
     if (rt.disposed) return
+    // 吸附模式下窗口位置由输入框决定，忽略拖拽
+    if (rt.dock) return
     const cursor = safeCursor(electron.screen)
     const win = rt.petWindow
     if (!win || win.isDestroyed()) return
@@ -659,12 +1041,41 @@ export async function activate(ctx, options = {}) {
     if (rt.disposed) return
     setSkin(rt, payload)
   })
+  // 渲染层激活时问一次当前开关（解决插件重载 / 渲染层晚于主进程激活的不同步）
+  ctx.ipc.registerOn(PET_CHANNELS.dockHello, () => {
+    if (rt.disposed) return
+    try {
+      ctx.ipc.send(PET_CHANNELS.dockEnabled, rt.dock === true)
+    } catch {
+      /* ignore */
+    }
+  })
+  // 渲染层上报输入框矩形（仅变化时发，空闲 0 IPC）
+  ctx.ipc.registerOn(PET_CHANNELS.composerRect, (payload) => {
+    if (rt.disposed) return
+    rt.lastComposer = normalizeComposerPayload(payload)
+    if (rt.dock) evaluateDockVisibility(rt)
+  })
+  // teardown 时注销本插件新增的 IPC 监听，避免插件重载泄漏
+  rt.disposers.push(() => {
+    try {
+      electron.ipcMain?.removeAllListeners?.(`plugin:${PLUGIN_ID}:${PET_CHANNELS.composerRect}`)
+    } catch {
+      /* ignore */
+    }
+    try {
+      electron.ipcMain?.removeAllListeners?.(`plugin:${PLUGIN_ID}:${PET_CHANNELS.dockHello}`)
+    } catch {
+      /* ignore */
+    }
+  })
 
   // 2) 托盘（先建托盘，「显示宠物」可以在宠物被关掉后把它拉回来）
   createTray(rt)
 
   // 3) 宠物窗口
   if (rt.enabled) ensurePetWindow(rt)
+  if (rt.enabled && rt.dock) evaluateDockVisibility(rt, { immediate: true })
 
   // 4) 主窗口生命周期跟踪
   const { app } = electron
@@ -672,6 +1083,7 @@ export async function activate(ctx, options = {}) {
     if (rt.disposed) return
     if (win && win === rt.petWindow) return
     bindMainWindow(rt, win)
+    if (rt.dock) evaluateDockVisibility(rt, { immediate: true })
     if (rt.enabled && rt.visible && (!rt.petWindow || rt.petWindow.isDestroyed())) {
       ensurePetWindow(rt)
     }
@@ -707,6 +1119,8 @@ function teardown() {
     clearInterval(rt.pointerTimer)
     rt.pointerTimer = null
   }
+  clearDockTimers(rt)
+  disposeMainWindowEvents(rt)
   stopDrag(rt, { save: false })
   destroyPetWindow(rt)
   destroyTray(rt)
@@ -736,6 +1150,10 @@ export function getPetRuntime() {
     skin: runtime.skin,
     dragging: runtime.dragging,
     pointerOnPet: runtime.pointerOnPet,
+    dock: runtime.dock === true,
+    dockShouldShow: computeDockShouldShow(runtime),
+    composerVisible: Boolean(runtime.lastComposer && runtime.lastComposer.visible === true),
+    dockTarget: runtime.dockTarget ? { x: runtime.dockTarget.x, y: runtime.dockTarget.y } : null,
     hasWindow: Boolean(runtime.petWindow && !runtime.petWindow.isDestroyed()),
     hasTray: Boolean(runtime.tray),
     hasMainWindow: Boolean(runtime.mainWindow && !runtime.mainWindow.isDestroyed())

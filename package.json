@@ -1,12 +1,12 @@
 {
   "name": "mir-pet",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "MIR 桌面宠物插件：透明置顶小精灵，实时反映 Agent 状态（等待批准 / 干活 / 思考 / 出错 / 完成）。",
   "type": "module",
   "private": true,
   "main": "main-main.js",
   "scripts": {
-    "check": "node --check main-main.js && node --check src/main.js && node --check src/state.js && node --check src/interaction.js && node --check src/geometry.js && node --check src/preload.mjs && node --check test/pet.test.mjs",
+    "check": "node --check main-main.js && node --check src/main.js && node --check src/state.js && node --check src/interaction.js && node --check src/geometry.js && node --check src/composer.js && node --check src/renderer.js && node --check src/renderer-app.js && node --check src/preload.mjs && node --check test/pet.test.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "engines": {
