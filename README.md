@@ -15,7 +15,7 @@ ACP Agent 当前的运行状态（等待批准 / 干活 / 思考 / 出错 / 完�
 **方式二（手动）**：
 
 ```bash
-git clone https://github.com/lihaiyang/mir-pet.git \
+git clone https://github.com/mir-forge/mir-pet.git \
   "$HOME/Library/Application Support/mir/plugins/mir-pet"
 ```
 

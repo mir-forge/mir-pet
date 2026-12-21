@@ -13,9 +13,9 @@
     "node": ">=20"
   },
   "license": "MIT",
-  "homepage": "https://github.com/lihaiyang/mir-pet",
+  "homepage": "https://github.com/mir-forge/mir-pet",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lihaiyang/mir-pet.git"
+    "url": "git+https://github.com/mir-forge/mir-pet.git"
   }
 }
