@@ -650,7 +650,7 @@ test('右键菜单模板：菜单项清单 / 切换形象子菜单 / 勾选态 /
   const template = buildPetMenuTemplate({
     alwaysOnTop: true,
     clickThrough: true,
-    skin: 'bot',
+    skin: 'lantern',
     dock: false,
     ...handlers
   })
@@ -677,12 +677,21 @@ test('右键菜单模板：菜单项清单 / 切换形象子菜单 / 勾选态 /
   assert.equal(byId['dock-composer'].checked, false)
   assert.equal(byId['reset-position'].enabled, true, 'dock 关闭时「回到默认位置」可用')
 
+  // 切换形象子菜单：只剩 2 套（棱镜术士 / 提灯道童），文案已改名
   const skinSub = byId['skin-menu'].submenu
-  assert.equal(skinSub.length, PET_SKINS.length)
-  assert.equal(skinSub.find((item) => item.id === 'skin-bot').checked, true)
-  assert.equal(skinSub.find((item) => item.id === 'skin-cloud').checked, false)
-  assert.equal(skinSub.find((item) => item.id === 'skin-fox').type, 'radio', '切换形象是 radio 子菜单')
-  skinSub.find((item) => item.id === 'skin-fox').click()
+  assert.equal(skinSub.length, 2)
+  assert.deepEqual(
+    skinSub.map((item) => [item.id, item.label]),
+    [
+      ['skin-prism', '棱镜术士'],
+      ['skin-lantern', '提灯道童']
+    ]
+  )
+  assert.equal(skinSub.find((item) => item.id === 'skin-lantern').checked, true)
+  assert.equal(skinSub.find((item) => item.id === 'skin-prism').checked, false)
+  assert.equal(skinSub.find((item) => item.id === 'skin-prism').type, 'radio', '切换形象是 radio 子菜单')
+  assert.equal(skinSub.find((item) => item.id === 'skin-lantern').type, 'radio')
+  skinSub.find((item) => item.id === 'skin-prism').click()
 
   byId['always-on-top'].click()
   byId['click-through'].click()
@@ -690,17 +699,54 @@ test('右键菜单模板：菜单项清单 / 切换形象子菜单 / 勾选态 /
   byId['reset-position'].click()
   byId['open-mir'].click()
   byId.quit.click()
-  assert.deepEqual(calls, ['skin:fox', 'top', 'through', 'dock', 'reset', 'open', 'quit'])
+  assert.deepEqual(calls, ['skin:prism', 'top', 'through', 'dock', 'reset', 'open', 'quit'])
+})
+
+test('形象清单：只剩 prism / lantern 两套，名字已改为「棱镜术士 / 提灯道童」', () => {
+  assert.equal(PET_SKINS.length, 2)
+  assert.deepEqual(PET_SKINS, [
+    { id: 'prism', label: '棱镜术士' },
+    { id: 'lantern', label: '提灯道童' }
+  ])
+  assert.equal(DEFAULT_SKIN, 'prism')
+  // 旧名字不得残留
+  for (const old of ['棱镜折纸使', '提灯小掌柜']) {
+    assert.ok(!JSON.stringify(PET_SKINS).includes(old), `PET_SKINS 不得再出现旧名「${old}」`)
+  }
 })
 
 test('形象校验：合法 id 原样返回，非法值回落默认形象', () => {
-  assert.equal(PET_SKINS.length, 6)
+  assert.equal(PET_SKINS.length, 2)
   assert.equal(DEFAULT_SKIN, 'prism')
   for (const skin of PET_SKINS) {
     assert.equal(normalizeSkin(skin.id), skin.id)
   }
   assert.equal(normalizeSkin('unknown'), DEFAULT_SKIN)
   assert.equal(normalizeSkin(null), DEFAULT_SKIN)
+  assert.equal(normalizeSkin(undefined), DEFAULT_SKIN)
+})
+
+test('旧存档兼容：已删除的 4 个形象 id 一律回落 prism（不落进非法 data-skin）', () => {
+  for (const removed of ['cloud', 'cat', 'fox', 'bot']) {
+    assert.equal(normalizeSkin(removed), 'prism', `已删形象 ${removed} 必须回落默认形象`)
+  }
+  // pet.html 的 SKINS 表也只剩 2 套（页面侧合法值域与主进程一致）
+  const skinsTable = petHtml.slice(petHtml.indexOf('var SKINS = ['), petHtml.indexOf('var state = {'))
+  assert.equal((skinsTable.match(/\{ id: '/g) || []).length, 2, 'pet.html 的 SKINS 只能剩 2 项')
+  for (const removed of ['cloud', 'cat', 'fox', 'bot']) {
+    assert.ok(!skinsTable.includes(`id: '${removed}'`), `pet.html SKINS 不得再包含 ${removed}`)
+  }
+  for (const label of ['棱镜术士', '提灯道童']) {
+    assert.ok(petHtml.includes(`label: '${label}'`), `pet.html SKINS 缺少新名字 ${label}`)
+  }
+  for (const old of ['棱镜折纸使', '提灯小掌柜', '云朵星尘精灵', '赛博软萌小猫', '暖色系小狐狸', '胶囊 OLED 机器人']) {
+    assert.ok(!petHtml.includes(old), `pet.html 不得再出现旧形象名「${old}」`)
+  }
+  // 已删形象不得在 SVG / CSS 里留下残余 data-skin
+  for (const removed of ['cloud', 'cat', 'fox', 'bot']) {
+    assert.ok(!petHtml.includes(`data-skin="${removed}"`), `pet.html 不应再有 ${removed} 的 SVG`)
+    assert.ok(!petHtml.includes(`data-skin='${removed}'`), `pet.html 不应再有 ${removed} 的 CSS`)
+  }
 })
 
 test('右键菜单模板：未置顶 / 关闭穿透时的文案与勾选态', () => {
@@ -971,7 +1017,10 @@ test('pet.html 为 8 种状态和全部形象都写了样式规则，本地精�
   }
   assert.ok(!/https?:\/\//.test(petHtml), 'pet.html 不应引用外部网络资源')
   const assetRefs = [...petHtml.matchAll(/href="\.\/(assets\/[^"]+)"/g)].map((m) => m[1])
-  assert.ok(assetRefs.length >= 8, '立绘形象应包含完整的本地透明底 PNG 资产')
+  assert.equal(assetRefs.length, 8, '2 套立绘 × 4 姿态 = 8 张本地透明底 PNG 资产')
+  for (const rel of assetRefs) {
+    assert.ok(/^assets\/(prism|lantern)-(idle|working|waiting|drowsy)\.png$/.test(rel), `只应引用 prism/lantern 的立绘：${rel}`)
+  }
   for (const rel of assetRefs) {
     assert.ok(existsSync(join(ROOT, 'src', rel)), `缺少本地精灵图资产 src/${rel}`)
   }
@@ -980,7 +1029,7 @@ test('pet.html 为 8 种状态和全部形象都写了样式规则，本地精�
 test('plugin.json 清单字段齐备（无 build，源码即产物）', () => {
   assert.equal(manifest.id, 'mir-pet')
   assert.equal(manifest.name, 'Pet')
-  assert.equal(manifest.version, '0.3.2')
+  assert.equal(manifest.version, '0.3.3')
   assert.equal(manifest.mainMain, 'main-main.js')
   assert.equal(manifest.engines.mir, '>=0.3.33')
   assert.equal(manifest.main, 'src/renderer.js', '渲染层入口：吸附到输入框需要 DOM 侧上报输入框矩形')
@@ -990,14 +1039,15 @@ test('plugin.json 清单字段齐备（无 build，源码即产物）', () => {
   assert.equal(pkg.version, manifest.version)
 })
 
-test('形象动作：pet.html 为每个动作 class 写了 CSS，且都挂在共用容器 #pet 上（4 套形象通用）', () => {
+test('形象动作：pet.html 为每个动作 class 写了 CSS，且都挂在共用容器 #pet 上（2 套形象通用）', () => {
   for (const action of [...SINGLE_ACTIONS, ...DOUBLE_ACTIONS]) {
     assert.ok(petHtml.includes(`#pet.${action.className}`), `pet.html 缺少动作样式 #pet.${action.className}`)
   }
   // 关键是 #pet（所有 .skin 的共用父容器），不是某个单一形象
   assert.ok(petHtml.includes('<svg id="pet"'), '动作必须作用在共用容器 #pet 上')
-  // 眨眼动作靠 .eyes-open → 4 套形象都有这个 class
-  assert.equal((petHtml.match(/class="eyes-open"/g) || []).length, PET_SKINS.length, '4 套形象都要有 .eyes-open 才能眨眼')
+  // 眨眼动作靠 .eyes-open → 每套现存形象各一个（删掉 4 套后 = 2）
+  assert.equal((petHtml.match(/class="eyes-open"/g) || []).length, PET_SKINS.length, '2 套形象都要有 .eyes-open 才能眨眼')
+  assert.equal((petHtml.match(/class="eyes-open"/g) || []).length, 2)
 })
 
 test('点击交互接线：pet.html 调 preload 暴露的共享纯函数，double 与 single 互斥，无常驻气泡', () => {

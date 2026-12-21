@@ -58,7 +58,7 @@ let currentState = derivePetState(model, Date.now())
 
 /**
  * 点击动作播放器：复用 src/interaction.js 的纯逻辑（同一语义只有一处实现），
- * 动作 class 挂在 #pet（4 套形象共用的容器）上 → cloud / cat / fox / bot 都能播。
+ * 动作 class 挂在 #pet（形象共用的容器）上 → prism / lantern 都能播。
  */
 const actionRunner = createActionRunner({
   getTarget: () => (typeof document !== 'undefined' ? document.getElementById('pet') : null)

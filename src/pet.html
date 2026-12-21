@@ -11,8 +11,6 @@
       :root {
         --tint: #7f8cf0;
         --accent-line: #8f9bf0;
-        --ear-glow: #67e8f9;
-        --oled-color: #7dd3fc;
       }
       html,
       body {
@@ -35,50 +33,34 @@
       #root[data-state='waiting_permission'] {
         --tint: #f5a524;
         --accent-line: #f7b955;
-        --ear-glow: #fbbf24;
-        --oled-color: #fbbf24;
       }
       #root[data-state='error'] {
         --tint: #ff6b6b;
         --accent-line: #ff8a8a;
-        --ear-glow: #ff6b6b;
-        --oled-color: #ff6b6b;
       }
       #root[data-state='retrying'] {
         --tint: #f59e0b;
         --accent-line: #fbbf24;
-        --ear-glow: #fbbf24;
-        --oled-color: #fbbf24;
       }
       #root[data-state='working'] {
         --tint: #5aa2ff;
         --accent-line: #7fb6ff;
-        --ear-glow: #60a5fa;
-        --oled-color: #60a5fa;
       }
       #root[data-state='thinking'] {
         --tint: #8b8cf5;
         --accent-line: #a5a6ff;
-        --ear-glow: #a78bfa;
-        --oled-color: #a78bfa;
       }
       #root[data-state='done'] {
         --tint: #4ade80;
         --accent-line: #7bf0a5;
-        --ear-glow: #4ade80;
-        --oled-color: #4ade80;
       }
       #root[data-state='idle'] {
         --tint: #7f8cf0;
         --accent-line: #8f9bf0;
-        --ear-glow: #67e8f9;
-        --oled-color: #7dd3fc;
       }
       #root[data-state='drowsy'] {
         --tint: #6b76b8;
         --accent-line: #7b86c8;
-        --ear-glow: #818cf8;
-        --oled-color: #818cf8;
       }
 
       /* 气泡：无边框、轻量纯文字 */
@@ -134,11 +116,7 @@
         display: none;
       }
       #root[data-skin='prism'] .skin[data-skin='prism'],
-      #root[data-skin='lantern'] .skin[data-skin='lantern'],
-      #root[data-skin='cloud'] .skin[data-skin='cloud'],
-      #root[data-skin='cat'] .skin[data-skin='cat'],
-      #root[data-skin='fox'] .skin[data-skin='fox'],
-      #root[data-skin='bot'] .skin[data-skin='bot'] {
+      #root[data-skin='lantern'] .skin[data-skin='lantern'] {
         display: inline;
       }
 
@@ -170,7 +148,7 @@
         transform-box: fill-box;
         transform-origin: 50% 62%;
       }
-      /* 棱镜折纸使：idle / waiting 两张立绘原本朝右，水平镜像让它们朝左看（working 本来就朝左，不动）。
+      /* 棱镜术士：idle / waiting 两张立绘原本朝右，水平镜像让它们朝左看（working 本来就朝左，不动）。
          用独立变换属性 scale（与 transform 复合，不被 float/breathe 等动画的 transform 覆盖）。
          注意：SVG 子元素的 transform-origin 默认是 0 0（不是中心）——不显式给就会把图翻到视口外直接消失（实测），
          所以必须配 transform-box: view-box + transform-origin: 60px 60px（= viewBox 中心 = image 几何中心）。
@@ -297,33 +275,12 @@
           transform: translate(5px, -10px) scale(1.12);
         }
       }
-      @keyframes tailWag {
-        0%,
-        100% {
-          transform: rotate(0deg);
-        }
-        50% {
-          transform: rotate(7deg);
-        }
-      }
-      .tail-anim {
-        transform-box: fill-box;
-        transform-origin: 18% 82%;
-        animation: tailWag 3.2s ease-in-out infinite;
-      }
-
       /* ---------- 状态专属显隐 ---------- */
       #fx-sign,
       #fx-gear,
       #fx-dots,
       #fx-stars,
-      #fx-zzz,
-      .eyes-x,
-      .eyes-closed,
-      .eyes-happy,
-      .cloud-glasses,
-      .cloud-halo,
-      .bot-think-dots {
+      #fx-zzz {
         opacity: 0;
       }
 
@@ -335,15 +292,12 @@
         animation: blink 5.6s ease-in-out infinite;
       }
 
-      /* 打盹：闭眼 + zZ */
+      /* 打盹：光点熄灭 + zZ */
       #root[data-state='drowsy'] .skin-art {
         animation: float 5.2s ease-in-out infinite;
       }
       #root[data-state='drowsy'] .eyes-open {
         opacity: 0;
-      }
-      #root[data-state='drowsy'] .eyes-closed {
-        opacity: 1;
       }
       #root[data-state='drowsy'] #fx-zzz {
         opacity: 1;
@@ -355,12 +309,6 @@
         animation: breathe 2.2s ease-in-out infinite;
       }
       #root[data-state='thinking'] #fx-dots {
-        opacity: 1;
-      }
-      #root[data-state='thinking'] .skin[data-skin='bot'] .eyes-open {
-        opacity: 0;
-      }
-      #root[data-state='thinking'] .bot-think-dots {
         opacity: 1;
       }
 
@@ -376,9 +324,6 @@
         transform-origin: 50% 50%;
         animation: spin 1.5s linear infinite;
       }
-      #root[data-state='working'] .cloud-glasses {
-        opacity: 1;
-      }
 
       /* 等待批准：举小牌子 + 轻微跳动 */
       #root[data-state='waiting_permission'] #fx-sign {
@@ -387,9 +332,6 @@
       }
       #root[data-state='waiting_permission'] .skin-art {
         animation: hop 1.5s ease-in-out infinite;
-      }
-      #root[data-state='waiting_permission'] .cloud-halo {
-        opacity: 1;
       }
 
       /* 重试：琥珀色抖动 + 小齿轮慢转 */
@@ -405,15 +347,12 @@
         animation: spin 3s linear infinite;
       }
 
-      /* 出错：抖动 + 红叉眼 */
+      /* 出错：抖动 */
       #root[data-state='error'] .skin-art {
         animation: shake 0.42s ease-in-out infinite;
       }
       #root[data-state='error'] .eyes-open {
         opacity: 0;
-      }
-      #root[data-state='error'] .eyes-x {
-        opacity: 1;
       }
 
       /* 完成：开心跳一下 + 星星 */
@@ -422,9 +361,6 @@
       }
       #root[data-state='done'] .eyes-open {
         opacity: 0;
-      }
-      #root[data-state='done'] .eyes-happy {
-        opacity: 1;
       }
       #root[data-state='done'] #fx-stars {
         opacity: 1;
@@ -437,7 +373,7 @@
         cursor: grab;
       }
 
-      /* ---------- 点击交互动作（挂在共用容器 #pet 上，4 套形象通用） ----------
+      /* ---------- 点击交互动作（挂在共用容器 #pet 上，2 套形象通用） ----------
          类名与 src/interaction.js 的 SINGLE_ACTIONS / DOUBLE_ACTIONS 一一对应；
          #pet 自身用 translateX(-50%) 居中，所以每个关键帧都要带上它。 */
       @keyframes petHop {
@@ -562,60 +498,9 @@
               <feMergeNode in="SourceGraphic" />
             </feMerge>
           </filter>
-
-          <!-- Cloud Sprite 渐变 -->
-          <linearGradient id="cloudGrad" x1="30%" y1="10%" x2="70%" y2="100%">
-            <stop offset="0%" stop-color="#ffffff" />
-            <stop offset="55%" stop-color="#eef0ff" />
-            <stop offset="100%" stop-color="#c9cdf0" />
-          </linearGradient>
-          <radialGradient id="cloudStarGrad" cx="40%" cy="35%" r="70%">
-            <stop offset="0%" stop-color="#fff9c4" />
-            <stop offset="60%" stop-color="#ffd56b" />
-            <stop offset="100%" stop-color="#f5a524" />
-          </radialGradient>
-
-          <!-- Cyber Cat 渐变 -->
-          <linearGradient id="catFurGrad" x1="35%" y1="5%" x2="65%" y2="100%">
-            <stop offset="0%" stop-color="#fffdf8" />
-            <stop offset="70%" stop-color="#f5f0e6" />
-            <stop offset="100%" stop-color="#e3dcd0" />
-          </linearGradient>
-          <linearGradient id="catPointGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stop-color="#5d688a" />
-            <stop offset="100%" stop-color="#3c4461" />
-          </linearGradient>
-          <radialGradient id="catTailGlow" cx="50%" cy="50%" r="55%">
-            <stop offset="0%" stop-color="#e0f7ff" />
-            <stop offset="55%" stop-color="var(--ear-glow)" />
-            <stop offset="100%" stop-color="#5aa2ff" />
-          </radialGradient>
-
-          <!-- Chibi Fox 渐变 -->
-          <linearGradient id="foxFurGrad" x1="40%" y1="0%" x2="60%" y2="100%">
-            <stop offset="0%" stop-color="#fca86f" />
-            <stop offset="60%" stop-color="#eb824b" />
-            <stop offset="100%" stop-color="#cf632f" />
-          </linearGradient>
-          <linearGradient id="foxScarfGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#5eb0b8" />
-            <stop offset="100%" stop-color="#33747e" />
-          </linearGradient>
-
-          <!-- Capsule Bot 渐变 -->
-          <linearGradient id="botBodyGrad" x1="25%" y1="5%" x2="80%" y2="100%">
-            <stop offset="0%" stop-color="#ffffff" />
-            <stop offset="52%" stop-color="#edf1f7" />
-            <stop offset="100%" stop-color="#c8d1de" />
-          </linearGradient>
-          <linearGradient id="botScreenGrad" x1="20%" y1="0%" x2="80%" y2="100%">
-            <stop offset="0%" stop-color="#222a3d" />
-            <stop offset="45%" stop-color="#0f1421" />
-            <stop offset="100%" stop-color="#080b12" />
-          </linearGradient>
         </defs>
 
-        <!-- ==================== 0A. 棱镜折纸使 (prism) ==================== -->
+        <!-- ==================== 0A. 棱镜术士 (prism) ==================== -->
         <g class="skin" data-skin="prism">
           <g class="skin-art sprite-art">
             <ellipse cx="60" cy="70" rx="44" ry="42" fill="var(--tint)" opacity="0.24" filter="url(#softBlur)" />
@@ -630,7 +515,7 @@
           </g>
         </g>
 
-        <!-- ==================== 0B. 提灯小掌柜 (lantern) ==================== -->
+        <!-- ==================== 0B. 提灯道童 (lantern) ==================== -->
         <g class="skin" data-skin="lantern">
           <g class="skin-art sprite-art">
             <ellipse cx="60" cy="70" rx="44" ry="42" fill="var(--tint)" opacity="0.22" filter="url(#softBlur)" />
@@ -642,304 +527,6 @@
               <circle cx="88" cy="54" r="3" fill="#fef3c7" opacity="0.55" filter="url(#ledGlow)" />
             </g>
             <ellipse cx="60" cy="64" rx="38" ry="46" fill="#000000" fill-opacity="0.001" data-hit />
-          </g>
-        </g>
-
-        <!-- ==================== 1. 云朵星尘精灵 (cloud) ==================== -->
-        <g class="skin" data-skin="cloud">
-          <g class="skin-art">
-            <ellipse cx="60" cy="70" rx="46" ry="38" fill="var(--tint)" opacity="0.22" filter="url(#softBlur)" />
-            <!-- 光环（等待批准） -->
-            <ellipse class="cloud-halo" cx="60" cy="21" rx="18" ry="5" fill="none" stroke="#ffd166" stroke-width="2.6" filter="url(#ledGlow)" />
-            <!-- 天线与星星 -->
-            <g data-hit>
-              <path d="M58 43 Q61 24 72 28" stroke="#c3c8eb" stroke-width="4.2" stroke-linecap="round" fill="none" />
-              <path d="M58 43 Q61 24 72 28" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" fill="none" opacity="0.85" />
-              <path
-                d="M72 22 l2.1 4.4 l4.8 .7 l-3.5 3.4 l.8 4.8 l-4.2 -2.2 l-4.2 2.2 l.8 -4.8 l-3.5 -3.4 l4.8 -.7 z"
-                fill="url(#cloudStarGrad)"
-                filter="url(#ledGlow)"
-              />
-            </g>
-            <!-- 云朵本体 -->
-            <path
-              data-hit
-              d="M32 95 C17 95 14 78 26 70 C24 55 37 45 48 48 C53 38 69 38 75 48 C87 46 98 57 95 70 C106 78 103 95 88 95 Z"
-              fill="url(#cloudGrad)"
-              stroke="#b8bfe8"
-              stroke-width="1.5"
-              stroke-linejoin="round"
-            />
-            <!-- 高光 -->
-            <ellipse cx="47" cy="52" rx="12" ry="5.5" fill="#ffffff" opacity="0.72" />
-            <ellipse cx="72" cy="54" rx="7" ry="3.2" fill="#ffffff" opacity="0.55" />
-            <!-- 腮红 -->
-            <ellipse cx="36" cy="76" rx="7" ry="4" fill="#ffb3c6" opacity="0.48" />
-            <ellipse cx="84" cy="76" rx="7" ry="4" fill="#ffb3c6" opacity="0.48" />
-            <!-- 小手 -->
-            <ellipse cx="42" cy="86" rx="8" ry="4.5" transform="rotate(18 42 86)" fill="#e7e9fb" stroke="#b8bfe8" stroke-width="1.1" data-hit />
-            <ellipse cx="78" cy="86" rx="8" ry="4.5" transform="rotate(-18 78 86)" fill="#e7e9fb" stroke="#b8bfe8" stroke-width="1.1" data-hit />
-
-            <!-- 睁眼 -->
-            <g class="eyes-open" data-hit>
-              <circle cx="48" cy="68" r="8.2" fill="#2c315e" />
-              <circle cx="72" cy="68" r="8.2" fill="#2c315e" />
-              <circle cx="48" cy="69.5" r="5" fill="#464d8c" opacity="0.5" />
-              <circle cx="72" cy="69.5" r="5" fill="#464d8c" opacity="0.5" />
-              <path d="M45 64 l.9 2.2 l2.2 .9 l-2.2 .9 l-.9 2.2 l-.9 -2.2 l-2.2 -.9 l2.2 -.9 z" fill="#ffffff" />
-              <path d="M69 64 l.9 2.2 l2.2 .9 l-2.2 .9 l-.9 2.2 l-.9 -2.2 l-2.2 -.9 l2.2 -.9 z" fill="#ffffff" />
-              <circle cx="51" cy="72" r="1.4" fill="#c7d2fe" />
-              <circle cx="75" cy="72" r="1.4" fill="#c7d2fe" />
-            </g>
-            <!-- 闭眼 -->
-            <g class="eyes-closed">
-              <path d="M41 69 q7 6 14 0" stroke="#3b4173" stroke-width="2.4" stroke-linecap="round" fill="none" />
-              <path d="M65 69 q7 6 14 0" stroke="#3b4173" stroke-width="2.4" stroke-linecap="round" fill="none" />
-            </g>
-            <!-- 开心眼 -->
-            <g class="eyes-happy">
-              <path d="M41 70 q7 -7 14 0" stroke="#3b4173" stroke-width="2.6" stroke-linecap="round" fill="none" />
-              <path d="M65 70 q7 -7 14 0" stroke="#3b4173" stroke-width="2.6" stroke-linecap="round" fill="none" />
-            </g>
-            <!-- 叉叉眼 -->
-            <g class="eyes-x">
-              <path d="M42 62 L54 74 M54 62 L42 74" stroke="#e05353" stroke-width="2.8" stroke-linecap="round" />
-              <path d="M66 62 L78 74 M78 62 L66 74" stroke="#e05353" stroke-width="2.8" stroke-linecap="round" />
-            </g>
-            <!-- 小眼镜（干活中） -->
-            <g class="cloud-glasses">
-              <circle cx="48" cy="68" r="10.5" fill="#dbeafe" fill-opacity="0.22" stroke="#475569" stroke-width="2" />
-              <circle cx="72" cy="68" r="10.5" fill="#dbeafe" fill-opacity="0.22" stroke="#475569" stroke-width="2" />
-              <path d="M58.5 68 Q60 66 61.5 68" stroke="#475569" stroke-width="2" fill="none" />
-            </g>
-            <!-- 嘴巴 -->
-            <path d="M55 76.5 q5 4.2 10 0" stroke="#4a4e7d" stroke-width="2.1" stroke-linecap="round" fill="none" />
-          </g>
-        </g>
-
-        <!-- ==================== 2. 赛博软萌小猫 (cat) ==================== -->
-        <g class="skin" data-skin="cat">
-          <g class="skin-art">
-            <ellipse cx="60" cy="68" rx="46" ry="44" fill="var(--tint)" opacity="0.2" filter="url(#softBlur)" />
-            <!-- 发光尾巴 -->
-            <g class="tail-anim" data-hit>
-              <path d="M78 96 Q102 95 101 74 Q100 66 95 67 Q91 68 91 74 Q92 86 76 87" fill="url(#catFurGrad)" stroke="#d8d1c5" stroke-width="1.2" />
-              <circle cx="96" cy="70" r="5.5" fill="url(#catTailGlow)" filter="url(#ledGlow)" />
-            </g>
-            <!-- 身体 -->
-            <ellipse cx="60" cy="89" rx="22" ry="17" fill="url(#catFurGrad)" stroke="#d8d1c5" stroke-width="1.2" data-hit />
-            <!-- 爪子（深藏青手套） -->
-            <ellipse cx="51" cy="102" rx="6.2" ry="5" fill="url(#catPointGrad)" data-hit />
-            <ellipse cx="69" cy="102" rx="6.2" ry="5" fill="url(#catPointGrad)" data-hit />
-            <rect x="46" y="88" width="10" height="14" rx="5" fill="url(#catFurGrad)" />
-            <rect x="64" y="88" width="10" height="14" rx="5" fill="url(#catFurGrad)" />
-            <path d="M46 97 Q51 95 56 97 L56 101 Q51 106 46 101 Z" fill="url(#catPointGrad)" />
-            <path d="M64 97 Q69 95 74 97 L74 101 Q69 106 64 101 Z" fill="url(#catPointGrad)" />
-            <!-- 项圈与发光铃铛 -->
-            <path d="M43 75 Q60 82 77 75" stroke="#424a68" stroke-width="4.2" stroke-linecap="round" fill="none" />
-            <circle cx="60" cy="81.5" r="4.8" fill="var(--ear-glow)" stroke="#3b435e" stroke-width="1.2" filter="url(#ledGlow)" />
-            <circle cx="58.6" cy="80" r="1.4" fill="#ffffff" opacity="0.85" />
-            <!-- 耳朵（外深内发光） -->
-            <g data-hit>
-              <path d="M29 44 L31 18 Q32 13 38 17 L50 28 Z" fill="url(#catPointGrad)" stroke="#343b55" stroke-width="1.2" stroke-linejoin="round" />
-              <path d="M33.5 39 L34.8 22 Q35.2 19 38.8 21.5 L46 29 Z" fill="var(--ear-glow)" filter="url(#ledGlow)" />
-              <path d="M91 44 L89 18 Q88 13 82 17 L70 28 Z" fill="url(#catPointGrad)" stroke="#343b55" stroke-width="1.2" stroke-linejoin="round" />
-              <path d="M86.5 39 L85.2 22 Q84.8 19 81.2 21.5 L74 29 Z" fill="var(--ear-glow)" filter="url(#ledGlow)" />
-            </g>
-            <!-- 圆脑袋 -->
-            <ellipse cx="60" cy="52" rx="34" ry="27" fill="url(#catFurGrad)" stroke="#d8d1c5" stroke-width="1.2" data-hit />
-            <ellipse cx="48" cy="33" rx="11" ry="4.5" fill="#ffffff" opacity="0.6" />
-            <!-- 腮红 -->
-            <ellipse cx="36" cy="60" rx="6.8" ry="3.8" fill="#ffb1bc" opacity="0.48" />
-            <ellipse cx="84" cy="60" rx="6.8" ry="3.8" fill="#ffb1bc" opacity="0.48" />
-            <!-- 睁眼 -->
-            <g class="eyes-open" data-hit>
-              <circle cx="46" cy="52" r="7.6" fill="#1d243b" />
-              <circle cx="74" cy="52" r="7.6" fill="#1d243b" />
-              <path d="M40 55 a6.5 5 0 0 0 12 0 a7.2 6.5 0 0 1 -12 0 z" fill="#7dd3fc" opacity="0.72" />
-              <path d="M68 55 a6.5 5 0 0 0 12 0 a7.2 6.5 0 0 1 -12 0 z" fill="#7dd3fc" opacity="0.72" />
-              <circle cx="43.5" cy="49" r="2.2" fill="#ffffff" />
-              <circle cx="71.5" cy="49" r="2.2" fill="#ffffff" />
-            </g>
-            <!-- 闭眼 -->
-            <g class="eyes-closed">
-              <path d="M39 53 q7 5.5 14 0" stroke="#363d57" stroke-width="2.4" stroke-linecap="round" fill="none" />
-              <path d="M67 53 q7 5.5 14 0" stroke="#363d57" stroke-width="2.4" stroke-linecap="round" fill="none" />
-            </g>
-            <!-- 开心眼 -->
-            <g class="eyes-happy">
-              <path d="M39 54 q7 -6.5 14 0" stroke="#363d57" stroke-width="2.6" stroke-linecap="round" fill="none" />
-              <path d="M67 54 q7 -6.5 14 0" stroke="#363d57" stroke-width="2.6" stroke-linecap="round" fill="none" />
-            </g>
-            <!-- 叉叉眼 -->
-            <g class="eyes-x">
-              <path d="M40 46 L52 58 M52 46 L40 58" stroke="#e05353" stroke-width="2.8" stroke-linecap="round" />
-              <path d="M68 46 L80 58 M80 46 L68 58" stroke="#e05353" stroke-width="2.8" stroke-linecap="round" />
-            </g>
-            <!-- 小鼻子与 w 嘴 -->
-            <path d="M57.5 56 Q60 55 62.5 56 Q61 58.6 60 58.6 Q59 58.6 57.5 56 Z" fill="#4f5878" />
-            <path d="M53.5 60.5 Q56.5 64 60 60 Q63.5 64 66.5 60.5" stroke="#4f5878" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none" />
-          </g>
-        </g>
-
-        <!-- ==================== 3. 暖色系小狐狸 (fox) ==================== -->
-        <g class="skin" data-skin="fox">
-          <g class="skin-art">
-            <ellipse cx="60" cy="68" rx="46" ry="44" fill="var(--tint)" opacity="0.2" filter="url(#softBlur)" />
-            <!-- 大尾巴 -->
-            <g class="tail-anim" data-hit>
-              <path
-                d="M72 98 C98 100 110 80 104 56 C94 60 80 74 71 89 Z"
-                fill="url(#foxFurGrad)"
-                stroke="#6b3d24"
-                stroke-width="1.8"
-                stroke-linejoin="round"
-              />
-              <path
-                d="M104 56 C99 58 93 62 88 67 L94 70 L96 76 C103 70 106 62 104 56 Z"
-                fill="#fff6e9"
-                stroke="#6b3d24"
-                stroke-width="1.2"
-                stroke-linejoin="round"
-              />
-            </g>
-            <!-- 身体与胸毛 -->
-            <path
-              data-hit
-              d="M42 74 C36 86 38 102 48 104 L72 104 C82 102 84 86 78 74 Z"
-              fill="url(#foxFurGrad)"
-              stroke="#6b3d24"
-              stroke-width="1.8"
-              stroke-linejoin="round"
-            />
-            <path d="M49 74 Q60 95 71 74 Z" fill="#fff5e6" />
-            <!-- 小脚爪 -->
-            <ellipse cx="50" cy="103" rx="6.5" ry="4.5" fill="#7c4728" stroke="#5a321a" stroke-width="1.4" data-hit />
-            <ellipse cx="70" cy="103" rx="6.5" ry="4.5" fill="#7c4728" stroke="#5a321a" stroke-width="1.4" data-hit />
-            <!-- 湖蓝针织小围巾 -->
-            <g data-hit>
-              <path d="M70 76 L79 92 L70 94 L64 78 Z" fill="url(#foxScarfGrad)" stroke="#23535b" stroke-width="1.4" stroke-linejoin="round" />
-              <path d="M71 94 L71 97 M74.5 93.3 L74.5 96.3 M78 92.4 L78 95.4" stroke="#23535b" stroke-width="1.3" stroke-linecap="round" />
-              <path d="M39 70 Q60 80 81 70 Q83 75 79 79 Q60 86 41 79 Q37 75 39 70 Z" fill="url(#foxScarfGrad)" stroke="#23535b" stroke-width="1.5" stroke-linejoin="round" />
-              <path d="M45 76 L49 73 M53 79 L57 76 M62 79.5 L66 76.5 M71 78 L75 74.5" stroke="#8ad2d9" stroke-width="1.2" stroke-linecap="round" opacity="0.7" />
-            </g>
-            <!-- 狐狸耳朵 -->
-            <g data-hit>
-              <path d="M32 45 L28 16 Q29 12 36 16 L51 29 Z" fill="url(#foxFurGrad)" stroke="#6b3d24" stroke-width="1.8" stroke-linejoin="round" />
-              <path d="M29.4 24 L28 16 Q29 12 34.8 15.2 Z" fill="#6e3e22" />
-              <path d="M36 40 L33 21 Q36 19 45 29 Z" fill="#fff4e3" />
-              <path d="M88 45 L92 16 Q91 12 84 16 L69 29 Z" fill="url(#foxFurGrad)" stroke="#6b3d24" stroke-width="1.8" stroke-linejoin="round" />
-              <path d="M90.6 24 L92 16 Q91 12 85.2 15.2 Z" fill="#6e3e22" />
-              <path d="M84 40 L87 21 Q84 19 75 29 Z" fill="#fff4e3" />
-            </g>
-            <!-- 狐狸脸 -->
-            <path
-              data-hit
-              d="M60 27 C80 27 91 40 90 54 L94 58 L87 62 C82 70 72 74 60 74 C48 74 38 70 33 62 L26 58 L30 54 C29 40 40 27 60 27 Z"
-              fill="url(#foxFurGrad)"
-              stroke="#6b3d24"
-              stroke-width="1.8"
-              stroke-linejoin="round"
-            />
-            <!-- 奶油脸颊 -->
-            <path
-              d="M33 61 C38 69 48 73 60 73 C72 73 82 69 87 61 L91 58 C84 55 75 56 67 60 Q60 55 53 60 C45 56 36 55 29 58 Z"
-              fill="#fff5e6"
-            />
-            <!-- 小眉毛点 -->
-            <ellipse cx="47" cy="41" rx="3.4" ry="1.8" fill="#fff2de" />
-            <ellipse cx="73" cy="41" rx="3.4" ry="1.8" fill="#fff2de" />
-            <!-- 腮红 -->
-            <ellipse cx="39" cy="60" rx="5.8" ry="3.2" fill="#ffa394" opacity="0.48" />
-            <ellipse cx="81" cy="60" rx="5.8" ry="3.2" fill="#ffa394" opacity="0.48" />
-            <!-- 睁眼 -->
-            <g class="eyes-open" data-hit>
-              <circle cx="46.5" cy="51" r="6.4" fill="#3a2216" />
-              <circle cx="73.5" cy="51" r="6.4" fill="#3a2216" />
-              <circle cx="44.3" cy="48.5" r="2.1" fill="#ffffff" />
-              <circle cx="71.3" cy="48.5" r="2.1" fill="#ffffff" />
-              <circle cx="48.5" cy="53.8" r="1.1" fill="#ffd9b3" opacity="0.8" />
-              <circle cx="75.5" cy="53.8" r="1.1" fill="#ffd9b3" opacity="0.8" />
-            </g>
-            <!-- 闭眼 -->
-            <g class="eyes-closed">
-              <path d="M40 52 q6.5 5 13 0" stroke="#4d2c1b" stroke-width="2.3" stroke-linecap="round" fill="none" />
-              <path d="M67 52 q6.5 5 13 0" stroke="#4d2c1b" stroke-width="2.3" stroke-linecap="round" fill="none" />
-            </g>
-            <!-- 开心眼 -->
-            <g class="eyes-happy">
-              <path d="M40 53 q6.5 -6 13 0" stroke="#4d2c1b" stroke-width="2.5" stroke-linecap="round" fill="none" />
-              <path d="M67 53 q6.5 -6 13 0" stroke="#4d2c1b" stroke-width="2.5" stroke-linecap="round" fill="none" />
-            </g>
-            <!-- 叉叉眼 -->
-            <g class="eyes-x">
-              <path d="M41 46 L52 57 M52 46 L41 57" stroke="#d94646" stroke-width="2.7" stroke-linecap="round" />
-              <path d="M68 46 L79 57 M79 46 L68 57" stroke="#d94646" stroke-width="2.7" stroke-linecap="round" />
-            </g>
-            <!-- 小鼻子与嘴巴 -->
-            <ellipse cx="60" cy="58.5" rx="3.4" ry="2.2" fill="#4a2818" />
-            <path d="M54 62 Q57 65.5 60 61.5 Q63 65.5 66 62" stroke="#4a2818" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" />
-          </g>
-        </g>
-
-        <!-- ==================== 4. 胶囊 OLED 机器人 (bot) ==================== -->
-        <g class="skin" data-skin="bot">
-          <g class="skin-art">
-            <ellipse cx="60" cy="66" rx="44" ry="44" fill="var(--tint)" opacity="0.22" filter="url(#softBlur)" />
-            <!-- 浮动小手臂 -->
-            <rect x="16" y="62" width="11" height="27" rx="5.5" transform="rotate(14 21.5 75.5)" fill="url(#botBodyGrad)" stroke="#bcc6d6" stroke-width="1.2" data-hit />
-            <rect x="93" y="62" width="11" height="27" rx="5.5" transform="rotate(-14 98.5 75.5)" fill="url(#botBodyGrad)" stroke="#bcc6d6" stroke-width="1.2" data-hit />
-            <!-- 侧边耳机耳罩 -->
-            <g data-hit>
-              <rect x="24" y="42" width="9" height="22" rx="4.5" fill="#dfe5ef" stroke="#b6c0d1" stroke-width="1.1" />
-              <path d="M26 46 L26 60" stroke="var(--oled-color)" stroke-width="2" stroke-linecap="round" filter="url(#ledGlow)" />
-              <rect x="87" y="42" width="9" height="22" rx="4.5" fill="#dfe5ef" stroke="#b6c0d1" stroke-width="1.1" />
-              <path d="M94 46 L94 60" stroke="var(--oled-color)" stroke-width="2" stroke-linecap="round" filter="url(#ledGlow)" />
-            </g>
-            <!-- 瓷白胶囊机身 -->
-            <rect x="30" y="23" width="60" height="82" rx="30" fill="url(#botBodyGrad)" stroke="#bcc6d6" stroke-width="1.4" data-hit />
-            <!-- 机身侧边灰饰板 -->
-            <path d="M30 70 Q38 74 37 92 C32 86 30 78 30 70 Z" fill="#cfd6e2" opacity="0.7" />
-            <path d="M90 70 Q82 74 83 92 C88 86 90 78 90 70 Z" fill="#cfd6e2" opacity="0.7" />
-            <!-- 顶部接缝与传感器小点 -->
-            <path d="M44 26 Q60 22 76 26" stroke="#c3ccd9" stroke-width="1.2" fill="none" />
-            <circle cx="60" cy="30" r="1.4" fill="#94a3b8" />
-            <!-- 曲面黑玻璃 OLED 屏幕 -->
-            <rect x="36" y="36" width="48" height="33" rx="14" fill="url(#botScreenGrad)" stroke="#334155" stroke-width="1.5" data-hit />
-            <!-- 玻璃高光 -->
-            <path d="M43 41 Q58 37 74 42" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" fill="none" opacity="0.16" />
-
-            <!-- OLED 睁眼 -->
-            <g class="eyes-open" filter="url(#ledGlow)">
-              <rect x="44" y="47" width="10" height="9" rx="4.5" fill="var(--oled-color)" />
-              <rect x="66" y="47" width="10" height="9" rx="4.5" fill="var(--oled-color)" />
-              <path d="M55 60 Q60 63.5 65 60" stroke="var(--oled-color)" stroke-width="2.1" stroke-linecap="round" fill="none" />
-            </g>
-            <!-- OLED 思考三点 -->
-            <g class="bot-think-dots" filter="url(#ledGlow)">
-              <circle cx="49" cy="52.5" r="3" fill="var(--oled-color)" style="animation: dot 1.2s ease-in-out infinite" />
-              <circle cx="60" cy="52.5" r="3" fill="var(--oled-color)" style="animation: dot 1.2s ease-in-out 0.18s infinite" />
-              <circle cx="71" cy="52.5" r="3" fill="var(--oled-color)" style="animation: dot 1.2s ease-in-out 0.36s infinite" />
-            </g>
-            <!-- OLED 闭眼（打盹） -->
-            <g class="eyes-closed" filter="url(#ledGlow)">
-              <path d="M44 53 q5 4.2 10 0" stroke="var(--oled-color)" stroke-width="2.4" stroke-linecap="round" fill="none" />
-              <path d="M66 53 q5 4.2 10 0" stroke="var(--oled-color)" stroke-width="2.4" stroke-linecap="round" fill="none" />
-            </g>
-            <!-- OLED 开心眼（完成） -->
-            <g class="eyes-happy" filter="url(#ledGlow)">
-              <path d="M43.5 52.5 q5.5 -6 11 0" stroke="var(--oled-color)" stroke-width="2.6" stroke-linecap="round" fill="none" />
-              <path d="M65.5 52.5 q5.5 -6 11 0" stroke="var(--oled-color)" stroke-width="2.6" stroke-linecap="round" fill="none" />
-              <path d="M55 59 Q60 64.5 65 59" fill="var(--oled-color)" />
-            </g>
-            <!-- OLED 红叉眼（出错） -->
-            <g class="eyes-x" filter="url(#ledGlow)">
-              <path d="M44 47 L53 56 M53 47 L44 56" stroke="#ff6b6b" stroke-width="2.6" stroke-linecap="round" />
-              <path d="M67 47 L76 56 M76 47 L67 56" stroke="#ff6b6b" stroke-width="2.6" stroke-linecap="round" />
-              <path d="M55 62.5 Q60 58.5 65 62.5" stroke="#ff6b6b" stroke-width="2" stroke-linecap="round" fill="none" />
-            </g>
-            <!-- 底部高光弧 -->
-            <ellipse cx="52" cy="83" rx="14" ry="8" fill="#ffffff" opacity="0.32" />
           </g>
         </g>
 
@@ -991,12 +578,8 @@
         var api = window.mirPet || null
 
         var SKINS = [
-          { id: 'prism', label: '棱镜折纸使' },
-          { id: 'lantern', label: '提灯小掌柜' },
-          { id: 'cloud', label: '云朵星尘精灵' },
-          { id: 'cat', label: '赛博软萌小猫' },
-          { id: 'fox', label: '暖色系小狐狸' },
-          { id: 'bot', label: '胶囊 OLED 机器人' }
+          { id: 'prism', label: '棱镜术士' },
+          { id: 'lantern', label: '提灯道童' }
         ]
 
         var state = { key: 'idle', label: '待机', detail: '', bubble: '待机', toast: '' }

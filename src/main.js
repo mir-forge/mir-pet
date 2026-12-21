@@ -53,14 +53,13 @@ export const STORE_ENABLED_KEY = 'enabled'
 export const STORE_SKIN_KEY = 'skin'
 export const STORE_DOCK_KEY = 'dock'
 
-/** 可选的 6 套宠物形象（与 src/pet.html 的 data-skin 一一对应）。 */
+/**
+ * 可选的 2 套宠物形象（与 src/pet.html 的 data-skin 一一对应）。
+ * 旧存档里的已删形象（cloud / cat / fox / bot）由 normalizeSkin 白名单校验回落到 DEFAULT_SKIN。
+ */
 export const PET_SKINS = [
-  { id: 'prism', label: '棱镜折纸使' },
-  { id: 'lantern', label: '提灯小掌柜' },
-  { id: 'cloud', label: '云朵星尘精灵' },
-  { id: 'cat', label: '赛博软萌小猫' },
-  { id: 'fox', label: '暖色系小狐狸' },
-  { id: 'bot', label: '胶囊 OLED 机器人' }
+  { id: 'prism', label: '棱镜术士' },
+  { id: 'lantern', label: '提灯道童' }
 ]
 export const DEFAULT_SKIN = 'prism'
 

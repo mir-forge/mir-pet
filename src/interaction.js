@@ -7,7 +7,7 @@
  *   3. 动作播放器（往**共用容器** #pet 上加 class → 到点自动摘掉，不叠加）
  *
  * 视觉实现在 src/pet.html：`#pet.<className>` 选择器 + CSS keyframes。
- * 因为动作挂在 #pet（4 套形象共用的容器）上，cloud / cat / fox / bot 都能正常播放；
+ * 因为动作挂在 #pet（形象共用的容器）上，prism / lantern 都能正常播放；
  * 状态动画（.skin-art 上的 float / breathe …）仍在子元素上，两者是组合关系不互相覆盖。
  */
 

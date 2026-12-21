@@ -62,7 +62,7 @@ git clone https://github.com/lihaiyang/mir-pet.git \
 | **左键单击宠物** | 延迟 280ms 判定窗口后播放一个**轻量随机动作**（300~500ms）：轻跳一下 / 左右摇摆 / 眨眼闪一下 |
 | **左键双击宠物** | 窗口内第二次点击 → 取消单击动作，改播**明显动作** + 短气泡（1.5s 自动收回）：原地转一圈 / 连跳两下 |
 | 右键点击宠物 | 弹出**原生右键菜单**（`Menu.popup({ window: 宠物窗口 })`），菜单项见下表 |
-| 菜单 → 切换形象 | 在「棱镜折纸使 / 提灯小掌柜 / 云朵星尘精灵 / 赛博软萌小猫 / 暖色系小狐狸 / 胶囊 OLED 机器人」间单选（radio 子菜单），存 `ctx.store('skin')`，气泡短提示 1.8s 收回 |
+| 菜单 → 切换形象 | 在「棱镜术士 / 提灯道童」两套形象间单选（radio 子菜单），存 `ctx.store('skin')`，气泡短提示 1.8s 收回。旧存档里的已删形象（cloud / cat / fox / bot）自动回落 `prism` |
 | 菜单 → 置顶（勾选） | `setAlwaysOnTop(checked, 'screen-saver')` |
 | 菜单 → 点击穿透（勾选，默认开） | 关掉后整窗可点（调试/命中异常时兜底）；透明区右键不会弹菜单（`hitsPet` 守门） |
 | 菜单 → 吸附到输入框（勾选，默认关） | 宠物脚底一直吸附在 MIR 消息输入框（`.composer-box`）右上角外侧；界面上没有输入框 / 主窗口失焦时隐藏。开启期间忽略拖拽、不覆盖用户自由位置；关闭后挪回保存的自由位置并恢复原显隐逻辑。开启时「回到默认位置」置灰。dock 期间右键菜单照常可用 |
@@ -88,7 +88,7 @@ git clone https://github.com/lihaiyang/mir-pet.git \
 - 判定逻辑是纯函数（`src/interaction.js`）：`resolveClickIntent(state, now)` → `pending | double`，
   单击定时器到点后 `settleClickIntent(state)` → `single | null`；双击会把挂起的单击状态清空，
   **所以一次双击只会跑双击动作，不会先跑一次单击**。`dblclick` 仅 `preventDefault()`，不另跑一套。
-- 动作 class 统一挂在 **`#pet`（4 套形象的共用容器）** 上（`pet-act-*`），由 `createActionRunner()`
+- 动作 class 统一挂在 **`#pet`（2 套形象的共用容器）** 上（`pet-act-*`），由 `createActionRunner()`
   加上后按动作时长自动摘除；连点时先清掉上一个动作再挂新的，**不叠加**。
 - 所有动作只是页面内的 CSS transform 动画：**不改窗口位置 / 尺寸，不调 focus / show，不抢焦点**。
 
@@ -111,14 +111,14 @@ mir-pet/
 │   ├── geometry.js     纯函数：默认位置 / 越界校验 / 命中检测 / 拖拽换算 / 吸附定位换算
 │   ├── preload.mjs     ESM preload：白名单订阅广播 + 只读 invoke + 跑状态机 + 上报指针 + 暴露点击交互
 │   └── pet.html        宠物页面（内联 SVG + CSS keyframes + 点击交互接线）
-├── test/pet.test.mjs   node:test（84 个用例）
+├── test/pet.test.mjs   node:test（87 个用例）
 ├── README.md
 └── .gitignore
 ```
 
 ```bash
 npm run check   # node --check 所有 js（含 main-main.js / renderer.js / preload.mjs / test）
-npm test        # node --test，84 用例
+npm test        # node --test，87 用例
 ```
 
 ---
