@@ -75,14 +75,15 @@ import {
   PET_CHANNELS,
   PET_SKINS,
   STORE_DOCK_KEY,
-  TRAY_ICON_DATA_URL,
+  buildPetMenuTemplate,
   buildPetWindowOptions,
-  buildTrayMenuTemplate,
   normalizeSkin
 } from '../src/main.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const NOW = 1_700_000_000_000
+/** 比主进程的 400ms 穿透兑底轮询（POINTER_POLL_MS）略长：保证至少跑一拍 */
+const POINTER_POLL_WAIT_MS = 450
 
 /* -------------------------------------------------------------------------- */
 /* 测试夹具                                                                    */
@@ -635,10 +636,9 @@ test('窗口参数：透明置顶不抢焦点 + 走默认 session + 隔离 prelo
   assert.equal(options.webPreferences.zoomFactor, 1)
 })
 
-test('托盘菜单：菜单项 / 切换形象子菜单 / 勾选态 / 回调接线', () => {
+test('右键菜单模板：菜单项清单 / 切换形象子菜单 / 勾选态 / 回调接线', () => {
   const calls = []
   const handlers = {
-    onToggleVisible: () => calls.push('visible'),
     onSelectSkin: (id) => calls.push(`skin:${id}`),
     onToggleAlwaysOnTop: () => calls.push('top'),
     onToggleClickThrough: () => calls.push('through'),
@@ -647,8 +647,7 @@ test('托盘菜单：菜单项 / 切换形象子菜单 / 勾选态 / 回调接�
     onOpenMir: () => calls.push('open'),
     onQuit: () => calls.push('quit')
   }
-  const template = buildTrayMenuTemplate({
-    visible: true,
+  const template = buildPetMenuTemplate({
     alwaysOnTop: true,
     clickThrough: true,
     skin: 'bot',
@@ -657,7 +656,6 @@ test('托盘菜单：菜单项 / 切换形象子菜单 / 勾选态 / 回调接�
   })
   const labels = template.filter((item) => item.type !== 'separator').map((item) => item.label)
   assert.deepEqual(labels, [
-    '隐藏宠物',
     '切换形象',
     '置顶',
     '点击穿透',
@@ -667,6 +665,8 @@ test('托盘菜单：菜单项 / 切换形象子菜单 / 勾选态 / 回调接�
     '退出宠物'
   ])
   assert.equal(template.filter((item) => item.type === 'separator').length, 2)
+  // 无菜单栏图标后不得再有「隐藏/显示宠物」项（隐藏了就没 UI 能叫回来）
+  assert.equal(template.find((item) => item.id === 'toggle-visible'), undefined)
 
   const byId = Object.fromEntries(template.filter((item) => item.id).map((item) => [item.id, item]))
   assert.equal(byId['always-on-top'].type, 'checkbox')
@@ -681,16 +681,16 @@ test('托盘菜单：菜单项 / 切换形象子菜单 / 勾选态 / 回调接�
   assert.equal(skinSub.length, PET_SKINS.length)
   assert.equal(skinSub.find((item) => item.id === 'skin-bot').checked, true)
   assert.equal(skinSub.find((item) => item.id === 'skin-cloud').checked, false)
+  assert.equal(skinSub.find((item) => item.id === 'skin-fox').type, 'radio', '切换形象是 radio 子菜单')
   skinSub.find((item) => item.id === 'skin-fox').click()
 
-  byId['toggle-visible'].click()
   byId['always-on-top'].click()
   byId['click-through'].click()
   byId['dock-composer'].click()
   byId['reset-position'].click()
   byId['open-mir'].click()
   byId.quit.click()
-  assert.deepEqual(calls, ['skin:fox', 'visible', 'top', 'through', 'dock', 'reset', 'open', 'quit'])
+  assert.deepEqual(calls, ['skin:fox', 'top', 'through', 'dock', 'reset', 'open', 'quit'])
 })
 
 test('形象校验：合法 id 原样返回，非法值回落默认形象', () => {
@@ -703,19 +703,18 @@ test('形象校验：合法 id 原样返回，非法值回落默认形象', () =
   assert.equal(normalizeSkin(null), DEFAULT_SKIN)
 })
 
-test('托盘菜单：隐藏 / 未置顶 / 关闭穿透时的文案与勾选态', () => {
-  const template = buildTrayMenuTemplate({ visible: false, alwaysOnTop: false, clickThrough: false })
+test('右键菜单模板：未置顶 / 关闭穿透时的文案与勾选态', () => {
+  const template = buildPetMenuTemplate({ alwaysOnTop: false, clickThrough: false })
   const byId = Object.fromEntries(template.filter((item) => item.id).map((item) => [item.id, item]))
-  assert.equal(byId['toggle-visible'].label, '显示宠物')
   assert.equal(byId['always-on-top'].checked, false)
   assert.equal(byId['click-through'].checked, false)
 })
 
-test('托盘图标：内联 PNG data URL（不引外部文件、不含本机路径）', () => {
-  assert.ok(TRAY_ICON_DATA_URL.startsWith('data:image/png;base64,'))
-  assert.ok(TRAY_ICON_DATA_URL.length > 100)
-  assert.ok(!TRAY_ICON_DATA_URL.includes('http'))
-  assert.ok(!TRAY_ICON_DATA_URL.includes('/Users'))
+test('右键菜单模板：非法 skin 回落默认形象，且只有一项 radio 被勾上', () => {
+  const template = buildPetMenuTemplate({ skin: 'not-a-skin' })
+  const skinSub = template.find((item) => item.id === 'skin-menu').submenu
+  assert.equal(skinSub.filter((item) => item.checked).length, 1)
+  assert.equal(skinSub.find((item) => item.id === `skin-${DEFAULT_SKIN}`).checked, true)
 })
 
 /* -------------------------------------------------------------------------- */
@@ -931,9 +930,9 @@ test('preload 不含任何有副作用的通道（mark-read / cancel-prompt 等�
 })
 
 test('preload 的宠物上报通道与主进程 PET_CHANNELS 一致', () => {
-  // 宠物页 preload 只负责指针/命中盒/拖拽/形象；composer-rect 等由渲染层入口（src/renderer-app.js）使用
-  const petPageChannels = ['pointer', 'hitbox', 'dragStart', 'dragEnd', 'skin']
-  assert.equal(petPageChannels.length, 5)
+  // 宠物页 preload 只负责指针/命中盒/拖拽/形象/右键菜单；composer-rect 等由渲染层入口（src/renderer-app.js）使用
+  const petPageChannels = ['pointer', 'hitbox', 'dragStart', 'dragEnd', 'skin', 'menu']
+  assert.equal(petPageChannels.length, 6)
   assert.deepEqual(
     Object.keys(PET_CHANNELS).filter((key) => !['composerRect', 'dockEnabled', 'dockHello'].includes(key)),
     petPageChannels
@@ -942,6 +941,7 @@ test('preload 的宠物上报通道与主进程 PET_CHANNELS 一致', () => {
     const channel = PET_CHANNELS[key]
     assert.ok(preloadSource.includes(`plugin:mir-pet:${channel}`), `preload 缺少 plugin:mir-pet:${channel}`)
   }
+  assert.ok(preloadSource.includes('openPetMenu'), 'preload 必须暴露 openPetMenu')
 })
 
 test('主进程不调用 ctx.getWindow()（不可靠），而是自己筛窗口', () => {
@@ -950,10 +950,15 @@ test('主进程不调用 ctx.getWindow()（不可靠），而是自己筛窗口'
   assert.ok(mainSource.includes('browser-window-created'))
 })
 
-test('主进程在 onDispose 里销毁窗口 + 托盘', () => {
+test('主进程在 onDispose 里销毁窗口；托盘已彻底移除（源码不得再出现 Tray/tray）', () => {
   assert.ok(mainSource.includes('ctx.onDispose'))
-  assert.ok(mainSource.includes('tray.destroy()'))
   assert.ok(mainSource.includes('win.destroy()'))
+  assert.ok(!/tray/i.test(mainSource), '菜单栏托盘已彻底移除，main.js 不得再出现 Tray/tray')
+  for (const rel of ['src/main.js', 'src/preload.mjs', 'src/pet.html']) {
+    const source = stripComments(readFileSync(join(ROOT, rel), 'utf8'))
+    assert.ok(!/tray/i.test(source), `${rel} 不得再出现 Tray/tray`)
+  }
+  assert.equal(PET_CHANNELS.menu, 'menu', '右键菜单 IPC 通道存在')
 })
 
 test('pet.html 为 8 种状态和全部形象都写了样式规则，本地精灵图齐备且无外部网络引用', () => {
@@ -975,7 +980,7 @@ test('pet.html 为 8 种状态和全部形象都写了样式规则，本地精�
 test('plugin.json 清单字段齐备（无 build，源码即产物）', () => {
   assert.equal(manifest.id, 'mir-pet')
   assert.equal(manifest.name, 'Pet')
-  assert.equal(manifest.version, '0.3.1')
+  assert.equal(manifest.version, '0.3.2')
   assert.equal(manifest.mainMain, 'main-main.js')
   assert.equal(manifest.engines.mir, '>=0.3.33')
   assert.equal(manifest.main, 'src/renderer.js', '渲染层入口：吸附到输入框需要 DOM 侧上报输入框矩形')
@@ -1002,8 +1007,14 @@ test('点击交互接线：pet.html 调 preload 暴露的共享纯函数，doubl
   assert.ok(!petHtml.includes('bubblePinned'), '常驻气泡（bubblePinned）必须去掉，气泡统一定时自动收回')
   // 页面自己不许再写一套“连点两次”的判定
   assert.ok(!/dblclick[\s\S]{0,200}runAction\(/.test(petHtml), 'dblclick 不得再单独触发一套动作')
-  // 右键循环形象仍在
-  assert.ok(petHtml.includes("window.addEventListener('contextmenu'") && petHtml.includes('cycleSkin()'))
+  // 右键：不再循环切形象，而是弹主进程的原生菜单（仍保留 hitsPet 守门）
+  assert.ok(petHtml.includes("window.addEventListener('contextmenu'"), '右键监听必须还在')
+  assert.ok(petHtml.includes('api.openPetMenu()'), '右键必须走 api.openPetMenu()')
+  assert.ok(!petHtml.includes('cycleSkin'), '循环切形象的 cycleSkin 已移除（改成右键菜单）')
+  assert.ok(
+    /contextmenu[\s\S]{0,400}hitsPet\(event\.clientX, event\.clientY\)[\s\S]{0,200}openPetMenu/.test(petHtml),
+    '关掉穿透时透明区右键不得弹菜单（hitsPet 守门必须在 openPetMenu 之前）'
+  )
 })
 
 test('preload：点击判定/动作播放复用 src/interaction.js（同一语义只有一处实现）', () => {
@@ -1368,8 +1379,8 @@ test('静态接线：plugin.json 声明渲染入口 + 破缓存 shim + 零 Vue/P
   assert.equal(DOCK_WINDOW_EVENT_THROTTLE_MS, 16)
 })
 
-test('托盘菜单：dock 开启时「回到默认位置」置灰，dock 勾选态跟随', () => {
-  const template = buildTrayMenuTemplate({ dock: true })
+test('右键菜单模板：dock 开启时「回到默认位置」置灰，dock 勾选态跟随', () => {
+  const template = buildPetMenuTemplate({ dock: true })
   const byId = Object.fromEntries(template.filter((item) => item.id).map((item) => [item.id, item]))
   assert.equal(byId['dock-composer'].checked, true)
   assert.equal(byId['reset-position'].enabled, false)
@@ -1383,7 +1394,7 @@ function createFakeElectron() {
   const state = {
     ipcHandlers: new Map(),
     ipcSent: [],
-    trayTemplates: [],
+    popups: [],
     createdWindows: []
   }
   class FakeWebContents {
@@ -1405,6 +1416,7 @@ function createFakeElectron() {
       this.setPositionCalls = []
       this.showInactiveCalls = 0
       this.hideCalls = 0
+      this.ignoreCalls = []
       state.createdWindows.push(this)
     }
     static getAllWindows() { return state.createdWindows.filter((w) => !w.isDestroyed()) }
@@ -1418,7 +1430,7 @@ function createFakeElectron() {
       if (i >= 0) list.splice(i, 1)
     }
     emit(event, ...args) { for (const fn of [...(this._listeners.get(event) || [])]) fn(...args) }
-    setIgnoreMouseEvents() {}
+    setIgnoreMouseEvents(...args) { this.ignoreCalls.push(args) }
     setVisibleOnAllWorkspaces() {}
     setAlwaysOnTop() {}
     loadFile() { return Promise.resolve() }
@@ -1432,16 +1444,16 @@ function createFakeElectron() {
     getBounds() { return { ...this._bounds } }
     getContentBounds() { return { ...this._contentBounds } }
   }
-  class FakeTray {
-    setToolTip() {}
-    setContextMenu(menu) { state.trayTemplates.push(menu) }
-    destroy() {}
-  }
   const electron = {
     BrowserWindow: FakeBrowserWindow,
-    Tray: FakeTray,
-    Menu: { buildFromTemplate: (template) => template },
-    nativeImage: { createFromDataURL: () => ({ setTemplateImage() {} }) },
+    // 右键菜单：buildFromTemplate 返回带 popup 的假 Menu；popup 只记录，不自动回调（callback 由用例手动触发）
+    Menu: {
+      buildFromTemplate: (template) => ({
+        popup: (opts) => {
+          state.popups.push({ template, opts })
+        }
+      })
+    },
     ipcMain: { removeAllListeners: (channel) => state.ipcHandlers.delete(channel) },
     app: { on() {}, removeListener() {} },
     screen: {
@@ -1494,11 +1506,30 @@ test('主进程运行：dock 开关 → 输入框上报 → 显示/定位/隐藏
     const petWin = state.createdWindows.find((w) => w !== mainWin)
     assert.ok(petWin, '宠物窗口已创建')
 
-    // 托盘菜单点「吸附到输入框」
-    const menu = state.trayTemplates[state.trayTemplates.length - 1]
-    const dockItem = menu.find((item) => item.id === 'dock-composer')
+    // 右键菜单：页面 contextmenu → IPC menu → Menu.buildFromTemplate(...).popup({ window })
+    const openMenu = () => {
+      fake.handlers.get('plugin:mir-pet:menu')()
+      const popup = state.popups.at(-1)
+      assert.ok(popup, '右键 IPC 必须触发 Menu.popup')
+      return popup
+    }
+    const closeMenu = (popup) => popup.opts.callback?.()
+    const clickMenuItem = (id) => {
+      const popup = openMenu()
+      const item = popup.template.find((i) => i.id === id)
+      assert.ok(item, `右键菜单里缺少 ${id}`)
+      item.click()
+      closeMenu(popup)
+      return popup
+    }
+
+    // 右键菜单点「吸附到输入框」
+    const inspect = openMenu()
+    assert.equal(inspect.opts.window, petWin, 'popup 必须显式绑定宠物窗口（不能用 ctx.getWindow()）')
+    const dockItem = inspect.template.find((item) => item.id === 'dock-composer')
     assert.equal(dockItem.checked, false)
-    dockItem.click()
+    closeMenu(inspect)
+    clickMenuItem('dock-composer')
     assert.equal(fake.store.get('plugin:mir-pet:dock'), true)
     assert.equal(STORE_DOCK_KEY, 'dock')
     assert.ok(fake.sent.some((m) => m.channel === 'dock-enabled' && m.args[0] === true), '切换后必须广播 dock-enabled')
@@ -1510,10 +1541,11 @@ test('主进程运行：dock 开关 → 输入框上报 → 显示/定位/隐藏
     assert.equal(getPetRuntime().composerVisible, false)
     assert.equal(getPetRuntime().dockShouldShow, false)
     assert.equal(petWin.isVisible(), false)
-    // 托盘菜单重建后 reset-position 置灰 + dock 勾选
-    const menu2 = state.trayTemplates[state.trayTemplates.length - 1]
-    assert.equal(menu2.find((i) => i.id === 'dock-composer').checked, true)
-    assert.equal(menu2.find((i) => i.id === 'reset-position').enabled, false)
+    // 再次弹右键菜单：reset-position 置灰 + dock 勾选
+    const menu2 = openMenu()
+    assert.equal(menu2.template.find((i) => i.id === 'dock-composer').checked, true)
+    assert.equal(menu2.template.find((i) => i.id === 'reset-position').enabled, false)
+    closeMenu(menu2)
 
     // 渲染层上报输入框可见（composer-rect 载荷）
     const rectHandler = fake.handlers.get('plugin:mir-pet:composer-rect')
@@ -1579,21 +1611,8 @@ test('主进程运行：dock 开关 → 输入框上报 → 显示/定位/隐藏
     mainWin.emit('focus')
     assert.equal(petWin.isVisible(), true, 'focus 且 composer 可见立刻显示')
 
-    // 用户手动隐藏（rt.visible=false）优先于 dock
-    fake.handlers.get('plugin:mir-pet:pointer')(false)
-    const menu3 = state.trayTemplates[state.trayTemplates.length - 1]
-    menu3.find((i) => i.id === 'toggle-visible').click()
-    assert.equal(petWin.isVisible(), false)
-    assert.equal(getPetRuntime().visible, false)
-    assert.equal(getPetRuntime().dockShouldShow, false)
-    // 手动显示回来
-    const menu4 = state.trayTemplates[state.trayTemplates.length - 1]
-    menu4.find((i) => i.id === 'toggle-visible').click()
-    assert.equal(petWin.isVisible(), true)
-
     // 关闭 dock：窗口挪回保存的自由位置 { x: 300, y: 400 }，并恢复原显隐逻辑
-    const menu5 = state.trayTemplates[state.trayTemplates.length - 1]
-    menu5.find((i) => i.id === 'dock-composer').click()
+    clickMenuItem('dock-composer')
     assert.equal(getPetRuntime().dock, false)
     assert.ok(fake.sent.some((m) => m.channel === 'dock-enabled' && m.args[0] === false))
     assert.deepEqual(petWin.getPosition(), [300, 400])
@@ -1611,17 +1630,164 @@ test('主进程运行：dock 开关 → 输入框上报 → 显示/定位/隐藏
     assert.equal(fake.sent.filter((m) => m.channel === 'dock-enabled').length, beforeHello + 1)
 
     // 再次开启 dock 后点「退出宠物」：输入框上报不得把窗口复活
-    const menu6 = state.trayTemplates[state.trayTemplates.length - 1]
-    menu6.find((i) => i.id === 'dock-composer').click()
+    clickMenuItem('dock-composer')
     assert.equal(getPetRuntime().dock, true)
-    const menu7 = state.trayTemplates[state.trayTemplates.length - 1]
-    menu7.find((i) => i.id === 'quit').click()
+    clickMenuItem('quit')
     assert.equal(getPetRuntime().hasWindow, false, '退出宠物销毁窗口')
+    assert.equal(fake.store.get('plugin:mir-pet:enabled'), undefined, '退出宠物不得落盘 enabled=false（否则永远回不来）')
     const windowsBefore = state.createdWindows.length
     rectHandler({ visible: true, x: 200, y: 600, width: 800, height: 60, vw: 1200, vh: 800, screenX: 100, screenY: 50, dpr: 1 })
     mainWin.emit('focus')
     assert.equal(state.createdWindows.length, windowsBefore, 'enabled=false 后 dock 不得复活宠物窗口')
     assert.equal(getPetRuntime().dockShouldShow, true, '纯判定仍为 true，但入口被 enabled 拦住')
+  } finally {
+    deactivate()
+  }
+})
+
+test('右键菜单：popup 绑定宠物窗口；menuOpen 期间 pollPointer 不得恢复穿透，关闭后恢复', async () => {
+  const { activate, deactivate, getPetRuntime } = await import('../src/main.js')
+  const { electron, state } = createFakeElectron()
+  const fake = createFakeCtx()
+  await activate(fake.ctx, { electron, pluginDir: ROOT })
+  try {
+    const petWin = state.createdWindows[0]
+    assert.ok(petWin, '宠物窗口已创建')
+    assert.equal(PET_CHANNELS.menu, 'menu')
+
+    // 指针在宠物身上 → 整窗不穿透
+    fake.handlers.get('plugin:mir-pet:pointer')(true)
+    assert.equal(petWin.ignoreCalls.at(-1)[0], false, '指针在宠物上 → setIgnoreMouseEvents(false)')
+    petWin.ignoreCalls.length = 0
+
+    // 右键 → 弹菜单
+    fake.handlers.get('plugin:mir-pet:menu')()
+    const popup = state.popups.at(-1)
+    assert.ok(popup, '右键 IPC 必须调用 Menu.popup')
+    assert.equal(popup.opts.window, petWin, 'popup 必须显式传 window: 宠物窗口')
+    assert.equal(typeof popup.opts.callback, 'function', 'popup 必须带 callback 复位 menuOpen')
+    assert.equal(getPetRuntime().menuOpen, true)
+    assert.equal(petWin.ignoreCalls.at(-1)[0], false, '菜单打开时立刻重算穿透 = 不穿透')
+
+    // 400ms 兜底轮询跑一拍：菜单期间不得打开穿透
+    petWin.ignoreCalls.length = 0
+    await new Promise((r) => setTimeout(r, POINTER_POLL_WAIT_MS))
+    assert.ok(
+      petWin.ignoreCalls.every((args) => args[0] === false),
+      `菜单打开期间 pollPointer 不得打开穿透：${JSON.stringify(petWin.ignoreCalls)}`
+    )
+
+    // 指针已离开宠物（现实里就是移到菜单项上）→ 菜单还开着，仍不穿透
+    fake.handlers.get('plugin:mir-pet:pointer')(false)
+    assert.equal(petWin.ignoreCalls.at(-1)[0], false, 'menuOpen 期间即便 pointer=false 也不穿透')
+
+    // 菜单关闭 → 复位 menuOpen 并恢复穿透（forward 让页面继续收 mousemove 做命中检测）
+    popup.opts.callback()
+    assert.equal(getPetRuntime().menuOpen, false)
+    const last = petWin.ignoreCalls.at(-1)
+    assert.equal(last[0], true, '菜单关闭后恢复穿透')
+    assert.equal(last[1] && last[1].forward, true, '恢复穿透时保留 forward:true')
+  } finally {
+    deactivate()
+  }
+})
+
+test('退出宠物 = 本次会话退出：不落盘 enabled=false，重新 activate 能重建窗口', async () => {
+  const { activate, deactivate, getPetRuntime } = await import('../src/main.js')
+  const { electron, state } = createFakeElectron()
+  const fake = createFakeCtx()
+  await activate(fake.ctx, { electron, pluginDir: ROOT })
+  let killed = false
+  try {
+    assert.equal(getPetRuntime().hasWindow, true)
+    // 右键菜单点「退出宠物」
+    fake.handlers.get('plugin:mir-pet:menu')()
+    const popup = state.popups.at(-1)
+    assert.ok(popup, '右键 IPC 必须调用 Menu.popup')
+    const quit = popup.template.find((i) => i.id === 'quit')
+    assert.ok(quit, '菜单里应有「退出宠物」')
+    assert.equal(quit.label, '退出宠物')
+    quit.click()
+    popup.opts.callback()
+    killed = true
+    assert.equal(getPetRuntime().hasWindow, false, '退出宠物销毁窗口')
+    assert.equal(getPetRuntime().enabled, false, '本次会话内不再复活')
+    assert.equal(fake.store.get('plugin:mir-pet:enabled'), undefined, '不得落盘 enabled=false')
+  } finally {
+    if (!killed) deactivate()
+  }
+  // 退出后即使再收到输入框上报 / 窗口事件也不得复活（会话内）
+  const windowsBefore = state.createdWindows.length
+  fake.handlers.get('plugin:mir-pet:composer-rect')({ visible: true, x: 0, y: 0, width: 800, height: 60, vw: 1200, vh: 800 })
+  assert.equal(state.createdWindows.length, windowsBefore, '会话内退出后不得被 composer-rect 复活')
+  deactivate()
+
+  // 重新 activate（插件重载 / MIR 下次启动）→ 宠物回来
+  const fake2 = createFakeCtx()
+  await activate(fake2.ctx, { electron, pluginDir: ROOT })
+  try {
+    assert.equal(getPetRuntime().hasWindow, true, '重新 activate 必须重建宠物窗口')
+    assert.equal(fake2.store.get('plugin:mir-pet:enabled'), undefined, '正常路径不会写 enabled')
+  } finally {
+    deactivate()
+  }
+
+  // 老版本遗留的 enabled=false：忽略 + 一次性清理成 true（升级后能看到宠物）
+  const fake3 = createFakeCtx()
+  fake3.store.set('plugin:mir-pet:enabled', false)
+  await activate(fake3.ctx, { electron, pluginDir: ROOT })
+  try {
+    assert.equal(getPetRuntime().hasWindow, true, '必须忽略历史遗留的 enabled=false')
+    assert.equal(fake3.store.get('plugin:mir-pet:enabled'), true, '历史 enabled=false 应被一次性清理为 true')
+  } finally {
+    deactivate()
+  }
+})
+
+test('右键菜单打开期间：dock 的 blur / 输入框不可见都不得把宠物和菜单一起藏了', async () => {
+  const { activate, deactivate, getPetRuntime } = await import('../src/main.js')
+  const { electron, state } = createFakeElectron()
+  const mainWin = new electron.BrowserWindow({ x: 100, y: 50, width: 1200, height: 800 })
+  mainWin._contentBounds = { x: 100, y: 50, width: 1200, height: 800 }
+  mainWin._visible = true
+  const fake = createFakeCtx()
+  await activate(fake.ctx, { electron, pluginDir: ROOT })
+  try {
+    const petWin = state.createdWindows.find((w) => w !== mainWin)
+    assert.ok(petWin, '宠物窗口已创建')
+    const rectHandler = fake.handlers.get('plugin:mir-pet:composer-rect')
+    assert.ok(rectHandler)
+
+    // 先开启 dock 并让宠物显示出来（此时菜单是关着的）
+    fake.handlers.get('plugin:mir-pet:menu')()
+    const firstPopup = state.popups.at(-1)
+    firstPopup.template.find((i) => i.id === 'dock-composer').click()
+    firstPopup.opts.callback()
+    assert.equal(getPetRuntime().dock, true)
+    rectHandler({ visible: true, x: 200, y: 600, width: 800, height: 60, vw: 1200, vh: 800, screenX: 100, screenY: 50, dpr: 1 })
+    assert.equal(petWin.isVisible(), true, 'dock 开启 + 输入框可见 → 宠物显示')
+
+    // 打开右键菜单但**不调 callback**：模拟菜单还开着（menuOpen=true）
+    fake.handlers.get('plugin:mir-pet:menu')()
+    const popup = state.popups.at(-1)
+    assert.equal(getPetRuntime().menuOpen, true)
+
+    // 菜单还开着时主窗口失焦 → 120ms 去抖不得隐藏宠物
+    mainWin._focused = false
+    mainWin.emit('blur')
+    await new Promise((r) => setTimeout(r, 200))
+    assert.equal(petWin.isVisible(), true, 'menuOpen 期间 blur 不得隐藏宠物（否则菜单跟着窗口一起消失）')
+
+    // 菜单还开着时输入框消失 → 也不得隐藏（evaluateDockVisibility 早退）
+    rectHandler({ visible: false, x: 0, y: 0, width: 0, height: 0, vw: 1200, vh: 800, screenX: 100, screenY: 50, dpr: 1 })
+    await new Promise((r) => setTimeout(r, 180))
+    assert.equal(petWin.isVisible(), true, 'menuOpen 期间输入框消失也不得隐藏宠物')
+
+    // 菜单关闭 → 复位 menuOpen，重新走统一显隐判定（此时主窗口失焦 → 120ms 后隐藏）
+    popup.opts.callback()
+    assert.equal(getPetRuntime().menuOpen, false)
+    await new Promise((r) => setTimeout(r, 180))
+    assert.equal(petWin.isVisible(), false, '菜单关闭后按真实状态（失焦）隐藏')
   } finally {
     deactivate()
   }

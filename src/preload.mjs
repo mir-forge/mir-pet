@@ -49,7 +49,8 @@ const PET_CHANNELS = {
   hitbox: 'plugin:mir-pet:hitbox',
   dragStart: 'plugin:mir-pet:drag-start',
   dragEnd: 'plugin:mir-pet:drag-end',
-  skin: 'plugin:mir-pet:skin'
+  skin: 'plugin:mir-pet:skin',
+  menu: 'plugin:mir-pet:menu'
 }
 
 let model = createModel(Date.now())
@@ -181,6 +182,8 @@ contextBridge.exposeInMainWorld('mirPet', {
   clearAction: () => actionRunner.clear(),
   /** 指针是否停在宠物身体上 */
   reportPointer: (onPet) => ipcRenderer.send(PET_CHANNELS.pointer, onPet === true),
+  /** 右键：请求主进程在宠物窗口上弹原生菜单（Menu.popup） */
+  openPetMenu: () => ipcRenderer.send(PET_CHANNELS.menu),
   /** 宠物身体命中盒（页面坐标） */
   reportHitBox: (box) => ipcRenderer.send(PET_CHANNELS.hitbox, box),
   dragStart: (grabOffset) => ipcRenderer.send(PET_CHANNELS.dragStart, grabOffset),

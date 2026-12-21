@@ -8,8 +8,10 @@
  *      所以自己从 BrowserWindow.getAllWindows() 里筛掉宠物窗口来找 MIR 主窗口。
  *   4. 宠物窗口必须跟随主窗口生死：主窗口 closed 时销毁宠物窗口，避免破坏 MIR 的
  *      `window-all-closed` / `app.on('activate')` 语义。
- *   5. 运行时禁用插件会立刻跑 onDispose → 必须销毁窗口 + 销毁 Tray + 清定时器。
+ *   5. 运行时禁用插件会立刻跑 onDispose → 必须销毁窗口 + 清定时器。
  *   6. 窗口用默认 session（不传 partition）+ loadFile 加载插件目录里的 HTML。
+ *   7. 不建菜单栏托盘图标：所有设置项走宠物窗口右键菜单（`Menu.popup`，且**必须显式传
+ *      `window: petWindow`** —— 宠物窗口从不聚焦，缺省 window 会落到别的窗口或弹不出来）。
  *
  * electron 采用**函数内动态加载**，因此本模块在纯 Node 环境下也能被 import（单测只测纯函数）。
  */
@@ -75,7 +77,8 @@ export const PET_CHANNELS = {
   skin: 'skin',
   composerRect: 'composer-rect',
   dockEnabled: 'dock-enabled',
-  dockHello: 'dock-hello'
+  dockHello: 'dock-hello',
+  menu: 'menu'
 }
 
 /** 拖拽时跟随鼠标的轮询间隔（ms）。 */
@@ -85,14 +88,10 @@ export const POINTER_POLL_MS = 400
 
 /** 吸附模式：输入框消失后延迟隐藏（ms），避免快速切 Tab 闪烁。 */
 export const DOCK_COMPOSER_HIDE_MS = 100
-/** 吸附模式：主窗口失焦后延迟隐藏（ms），避免点托盘/菜单闪隐。 */
+/** 吸附模式：主窗口失焦后延迟隐藏（ms），避免点菜单闪隐。 */
 export const DOCK_BLUR_HIDE_MS = 120
 /** 吸附模式：主窗口 move/resize 等事件的重算节流（ms）。 */
 export const DOCK_WINDOW_EVENT_THROTTLE_MS = 16
-
-/** 16×16 托盘图标（内联 PNG，macOS 走 template image，不引外部资源文件）。 */
-export const TRAY_ICON_DATA_URL =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAaUlEQVR42mNgoDH4D8VD0IAgBgaGbgYGhuVQ3A0VIwjcGBgYdiDZjI53QNVgBX54NKJjP3TNIgwMDPtJMGA/VA8cxKMpYMCiCV0sHtmAFjIMaMFnADG4BZ8XiMHxVA1EiqORKgmJrKQMABOId7OtsRYMAAAAAElFTkSuQmCC'
 
 /**
  * 宠物窗口参数（纯函数，单测只断言这个对象，不真的建窗）。
@@ -132,17 +131,15 @@ export function buildPetWindowOptions(preloadPath, size = PET_WINDOW) {
 }
 
 /**
- * 托盘菜单模板（纯函数：只构造菜单项对象，不创建 Tray）。
+ * 宠物右键菜单模板（纯函数：只构造菜单项对象，不创建 Menu）。
  * @param {object} options 状态快照 + 回调
  */
-export function buildTrayMenuTemplate(options = {}) {
+export function buildPetMenuTemplate(options = {}) {
   const {
-    visible = true,
     alwaysOnTop = true,
     clickThrough = true,
     skin = DEFAULT_SKIN,
     dock = false,
-    onToggleVisible,
     onToggleAlwaysOnTop,
     onToggleClickThrough,
     onToggleDock,
@@ -153,11 +150,6 @@ export function buildTrayMenuTemplate(options = {}) {
   } = options
   const activeSkin = normalizeSkin(skin)
   return [
-    {
-      id: 'toggle-visible',
-      label: visible ? '隐藏宠物' : '显示宠物',
-      click: onToggleVisible
-    },
     {
       id: 'skin-menu',
       label: '切换形象',
@@ -270,7 +262,9 @@ function findMainWindow(electron, petWindow) {
 function applyIgnoreMouse(rt) {
   const win = rt.petWindow
   if (!win || win.isDestroyed()) return
-  const shouldIgnore = rt.clickThrough ? !(rt.pointerOnPet || rt.dragging) : false
+  // 右键菜单打开期间强制保持不穿透：指针移到菜单上后页面会报 pointer=false，
+  // 若此时恢复穿透，菜单会跟着窗口一起“失活”
+  const shouldIgnore = rt.clickThrough ? !(rt.pointerOnPet || rt.dragging || rt.menuOpen) : false
   try {
     if (shouldIgnore) win.setIgnoreMouseEvents(true, { forward: true })
     else win.setIgnoreMouseEvents(false)
@@ -328,7 +322,6 @@ function setSkin(rt, skin) {
     /* ignore */
   }
   sendSkinToWindow(rt)
-  refreshTrayMenu(rt)
 }
 
 function stopDrag(rt, { save = true } = {}) {
@@ -530,8 +523,10 @@ function positionDock(rt) {
  */
 function evaluateDockVisibility(rt, { immediate = false } = {}) {
   if (!rt || rt.disposed || !rt.dock) return
-  // 用户已「退出宠物」（enabled=false，窗口与托盘都销毁）：不得被输入框/窗口事件复活
+  // 用户已「退出宠物」（本次会话内 enabled=false，窗口已销毁）：不得被输入框/窗口事件复活
   if (rt.enabled === false) return
+  // 右键菜单打开期间不做显隐抖动：macOS 菜单追踪可能让主窗口 blur，别把宠物和菜单一起藏了
+  if (rt.menuOpen === true) return
   if (computeDockShouldShow(rt)) {
     clearDockHideTimer(rt)
     const win = rt.petWindow && !rt.petWindow.isDestroyed() ? rt.petWindow : ensurePetWindow(rt)
@@ -564,6 +559,7 @@ function evaluateDockVisibility(rt, { immediate = false } = {}) {
   rt.dockHideTimer = setTimeout(() => {
     rt.dockHideTimer = null
     if (!rt || rt.disposed || !rt.dock) return
+    if (rt.menuOpen === true) return
     if (computeDockShouldShow(rt)) return
     hideDockPet(rt)
   }, delay)
@@ -621,7 +617,7 @@ function bindMainWindowEvents(rt, win) {
   ]) {
     on(event, () => scheduleDockWindowEval(rt))
   }
-  // 聚焦立刻显示；失焦走去抖（点托盘/菜单不闪隐）
+  // 聚焦立刻显示；失焦走去抖（点菜单不闪隐）
   on('focus', () => {
     if (rt.dock) evaluateDockVisibility(rt, { immediate: true })
   })
@@ -661,13 +657,10 @@ function leaveDockMode(rt) {
   }
 }
 
-/** 切换「吸附到输入框」：写 store → 广播 renderer → 重建托盘 → 立刻生效。 */
+/** 切换「吸附到输入框」：写 store → 广播 renderer → 立刻生效。 */
 function setDock(rt, on) {
   const next = on === true
-  if (rt.dock === next) {
-    refreshTrayMenu(rt)
-    return
-  }
+  if (rt.dock === next) return
   rt.dock = next
   clearDockTimers(rt)
   try {
@@ -680,7 +673,6 @@ function setDock(rt, on) {
   } catch {
     /* ignore */
   }
-  refreshTrayMenu(rt)
   if (next) {
     // 先清算旧坐标并隐藏窗口，等 renderer 发来首个 composer-rect 再走统一显隐判定（不闪跳）
     rt.lastComposer = null
@@ -769,41 +761,8 @@ function ensurePetWindow(rt) {
   return win
 }
 
-function showPet(rt) {
-  rt.visible = true
-  if (rt.dock) {
-    clearDockHideTimer(rt)
-    evaluateDockVisibility(rt, { immediate: true })
-    refreshTrayMenu(rt)
-    return
-  }
-  const win = rt.petWindow && !rt.petWindow.isDestroyed() ? rt.petWindow : ensurePetWindow(rt)
-  if (win && !win.isDestroyed()) {
-    try {
-      win.showInactive()
-    } catch {
-      /* ignore */
-    }
-  }
-  refreshTrayMenu(rt)
-}
-
-function hidePet(rt) {
-  rt.visible = false
-  clearDockHideTimer(rt)
-  const win = rt.petWindow
-  if (win && !win.isDestroyed()) {
-    try {
-      win.hide()
-    } catch {
-      /* ignore */
-    }
-  }
-  refreshTrayMenu(rt)
-}
-
 function resetPosition(rt) {
-  // dock 开启时托盘项置灰，这里再兜一道
+  // dock 开启时右键菜单项置灰，这里再兜一道
   if (rt.dock) return
   const win = rt.petWindow
   if (!win || win.isDestroyed()) return
@@ -831,93 +790,74 @@ function openMir(rt) {
   }
 }
 
+/**
+ * 「退出宠物」= **本次会话退出**，不落盘：只销毁窗口。
+ * （旧版会写 ctx.store('enabled', false)，而 activate() 只在 enabled !== false 时建窗 →
+ *   没有菜单栏图标之后，一旦落盘就再也回不来（连重启 MIR 都不行）。）
+ */
 function quitPet(rt) {
   rt.enabled = false
-  try {
-    rt.ctx.store.set(STORE_ENABLED_KEY, false)
-  } catch {
-    /* ignore */
-  }
   destroyPetWindow(rt)
-  destroyTray(rt)
 }
 
-function refreshTrayMenu(rt) {
+/**
+ * 弹出宠物右键菜单（原生 Menu）。
+ * 注意：`popup` **必须显式传 `window: rt.petWindow`** —— 宠物窗口 focusable:false 从不聚焦，
+ * 而 Electron 的 window 缺省是「focused window」，不传会弹到别的窗口或弹不出来。
+ * 也不能用 ctx.getWindow()（它返回焦点窗口 ?? 第一个窗口，不可靠）。
+ */
+function showPetMenu(rt) {
   const { Menu } = rt.electron
-  if (!rt.tray || rt.trayDestroyed) return
-  const template = buildTrayMenuTemplate({
-    visible: rt.visible,
+  const win = rt.petWindow
+  if (!win || win.isDestroyed()) return
+  const template = buildPetMenuTemplate({
     alwaysOnTop: rt.alwaysOnTop,
     clickThrough: rt.clickThrough,
     skin: rt.skin,
     dock: rt.dock,
-    onToggleVisible: () => {
-      if (rt.visible) hidePet(rt)
-      else showPet(rt)
-    },
     onSelectSkin: (skin) => setSkin(rt, skin),
     onToggleAlwaysOnTop: () => {
       rt.alwaysOnTop = !rt.alwaysOnTop
-      const win = rt.petWindow
-      if (win && !win.isDestroyed()) {
+      const target = rt.petWindow
+      if (target && !target.isDestroyed()) {
         try {
-          win.setAlwaysOnTop(rt.alwaysOnTop, 'screen-saver')
+          target.setAlwaysOnTop(rt.alwaysOnTop, 'screen-saver')
         } catch {
           /* ignore */
         }
       }
-      refreshTrayMenu(rt)
     },
     onToggleClickThrough: () => {
       rt.clickThrough = !rt.clickThrough
       applyIgnoreMouse(rt)
-      refreshTrayMenu(rt)
     },
     onToggleDock: () => setDock(rt, !rt.dock),
     onResetPosition: () => resetPosition(rt),
     onOpenMir: () => openMir(rt),
     onQuit: () => quitPet(rt)
   })
+  rt.menuOpen = true
+  // 菜单期间保持不穿透（shouldIgnore 里已含 menuOpen，这里立刻重算一次）
+  applyIgnoreMouse(rt)
   try {
-    rt.tray.setContextMenu(Menu.buildFromTemplate(template))
+    Menu.buildFromTemplate(template).popup({
+      window: win,
+      callback: () => {
+        rt.menuOpen = false
+        if (rt.dock) evaluateDockVisibility(rt)
+        applyIgnoreMouse(rt)
+      }
+    })
   } catch (err) {
-    rt.logger?.warn('setContextMenu failed:', err?.message ?? err)
-  }
-}
-
-function createTray(rt) {
-  const { Tray, nativeImage } = rt.electron
-  try {
-    const image = nativeImage.createFromDataURL(TRAY_ICON_DATA_URL)
-    if (process.platform === 'darwin' && typeof image.setTemplateImage === 'function') {
-      image.setTemplateImage(true)
-    }
-    const tray = new Tray(image)
-    tray.setToolTip('MIR 桌宠')
-    rt.tray = tray
-    rt.trayDestroyed = false
-    refreshTrayMenu(rt)
-  } catch (err) {
-    // 降级：托盘建不起来时宠物窗口照常工作（日志里说明原因）
-    rt.tray = null
-    rt.logger?.warn('Tray creation failed, pet window still works:', err?.message ?? err)
-  }
-}
-
-function destroyTray(rt) {
-  rt.trayDestroyed = true
-  const tray = rt.tray
-  rt.tray = null
-  if (!tray) return
-  try {
-    tray.destroy()
-  } catch {
-    /* ignore */
+    rt.menuOpen = false
+    rt.logger?.warn('menu popup failed:', err?.message ?? err)
   }
 }
 
 /** 兜底轮询：鼠标已经离开窗口（页面还没来得及回报）时强制恢复穿透。 */
 function pollPointer(rt) {
+  // 菜单打开期间不得恢复穿透（指针移到菜单上就不在宠物身上了）
+  if (rt.menuOpen === true) return
   if (rt.dragging || !rt.clickThrough || !rt.visible) return
   const win = rt.petWindow
   if (!win || win.isDestroyed()) return
@@ -966,8 +906,6 @@ export async function activate(ctx, options = {}) {
     logger: ctx?.logger ?? console,
     petWindow: null,
     mainWindow: null,
-    tray: null,
-    trayDestroyed: false,
     enabled: true,
     visible: true,
     alwaysOnTop: true,
@@ -981,6 +919,7 @@ export async function activate(ctx, options = {}) {
     mainWinDisposers: [],
     pointerOnPet: false,
     dragging: false,
+    menuOpen: false,
     grabOffset: { x: 0, y: 0 },
     dragTimer: null,
     pointerTimer: null,
@@ -989,10 +928,16 @@ export async function activate(ctx, options = {}) {
   }
   runtime = rt
 
+  // 「退出宠物」已改成「本次会话退出，不落盘」。旧版本可能留下 enabled=false，
+  // 这里**忽略并一次性清理**，否则升级后宠物永远不出现（没有菜单栏图标就再也叫不回来）。
+  rt.enabled = true
   try {
-    rt.enabled = ctx.store.get(STORE_ENABLED_KEY) !== false
+    if (ctx.store.get(STORE_ENABLED_KEY) === false) {
+      ctx.store.set(STORE_ENABLED_KEY, true)
+      rt.logger?.info?.('mir-pet: legacy enabled=false cleared')
+    }
   } catch {
-    rt.enabled = true
+    /* ignore */
   }
   rt.skin = readSavedSkin(rt)
   try {
@@ -1041,6 +986,11 @@ export async function activate(ctx, options = {}) {
     if (rt.disposed) return
     setSkin(rt, payload)
   })
+  // 宠物页右键 → 原生菜单（Menu.popup）
+  ctx.ipc.registerOn(PET_CHANNELS.menu, () => {
+    if (rt.disposed) return
+    showPetMenu(rt)
+  })
   // 渲染层激活时问一次当前开关（解决插件重载 / 渲染层晚于主进程激活的不同步）
   ctx.ipc.registerOn(PET_CHANNELS.dockHello, () => {
     if (rt.disposed) return
@@ -1068,12 +1018,14 @@ export async function activate(ctx, options = {}) {
     } catch {
       /* ignore */
     }
+    try {
+      electron.ipcMain?.removeAllListeners?.(`plugin:${PLUGIN_ID}:${PET_CHANNELS.menu}`)
+    } catch {
+      /* ignore */
+    }
   })
 
-  // 2) 托盘（先建托盘，「显示宠物」可以在宠物被关掉后把它拉回来）
-  createTray(rt)
-
-  // 3) 宠物窗口
+  // 2) 宠物窗口
   if (rt.enabled) ensurePetWindow(rt)
   if (rt.enabled && rt.dock) evaluateDockVisibility(rt, { immediate: true })
 
@@ -1122,8 +1074,8 @@ function teardown() {
   clearDockTimers(rt)
   disposeMainWindowEvents(rt)
   stopDrag(rt, { save: false })
+  rt.menuOpen = false
   destroyPetWindow(rt)
-  destroyTray(rt)
   for (const dispose of rt.disposers.splice(0)) {
     try {
       dispose()
@@ -1155,7 +1107,7 @@ export function getPetRuntime() {
     composerVisible: Boolean(runtime.lastComposer && runtime.lastComposer.visible === true),
     dockTarget: runtime.dockTarget ? { x: runtime.dockTarget.x, y: runtime.dockTarget.y } : null,
     hasWindow: Boolean(runtime.petWindow && !runtime.petWindow.isDestroyed()),
-    hasTray: Boolean(runtime.tray),
+    menuOpen: runtime.menuOpen === true,
     hasMainWindow: Boolean(runtime.mainWindow && !runtime.mainWindow.isDestroyed())
   }
 }

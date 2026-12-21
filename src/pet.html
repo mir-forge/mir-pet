@@ -170,6 +170,17 @@
         transform-box: fill-box;
         transform-origin: 50% 62%;
       }
+      /* 棱镜折纸使：idle / waiting 两张立绘原本朝右，水平镜像让它们朝左看（working 本来就朝左，不动）。
+         用独立变换属性 scale（与 transform 复合，不被 float/breathe 等动画的 transform 覆盖）。
+         注意：SVG 子元素的 transform-origin 默认是 0 0（不是中心）——不显式给就会把图翻到视口外直接消失（实测），
+         所以必须配 transform-box: view-box + transform-origin: 60px 60px（= viewBox 中心 = image 几何中心）。
+         命中盒 ellipse / eyes-open 光点都关于 x=60 对称，不受影响。 */
+      #root[data-skin='prism'] .sprite-pose.pose-idle,
+      #root[data-skin='prism'] .sprite-pose.pose-waiting {
+        scale: -1 1;
+        transform-box: view-box;
+        transform-origin: 60px 60px;
+      }
       .eyes-open {
         transform-box: fill-box;
         transform-origin: 50% 50%;
@@ -1030,20 +1041,6 @@
           reportHitBox()
         }
 
-        function cycleSkin() {
-          var idx = 0
-          for (var i = 0; i < SKINS.length; i++) {
-            if (SKINS[i].id === currentSkin) {
-              idx = i
-              break
-            }
-          }
-          var next = SKINS[(idx + 1) % SKINS.length].id
-          applySkin(next)
-          setTip('已切换：' + skinLabel(next), 1800)
-          if (api && typeof api.selectSkin === 'function') api.selectSkin(next)
-        }
-
         function render() {
           root.dataset.state = state.key || 'idle'
           var text = ''
@@ -1130,7 +1127,7 @@
           }, delay)
         }
 
-        /* ---------- 指针 / 拖拽 / 点击 / 右键切换形象 ---------- */
+        /* ---------- 指针 / 拖拽 / 点击 / 右键菜单 ---------- */
         window.addEventListener('mousemove', function (event) {
           if (dragging) return
           reportPointer(hitsPet(event.clientX, event.clientY))
@@ -1172,7 +1169,10 @@
 
         window.addEventListener('contextmenu', function (event) {
           event.preventDefault()
-          if (hitsPet(event.clientX, event.clientY)) cycleSkin()
+          // 只有真的右键在宠物身上才弹菜单（关掉点击穿透时透明区右键不得弹）
+          if (hitsPet(event.clientX, event.clientY)) {
+            if (api && typeof api.openPetMenu === 'function') api.openPetMenu()
+          }
         })
 
         // dblclick 只做辅助信号：吞掉默认行为，不再单独跑一套动作（双击动作已由上面的点击判定完成）
@@ -1185,7 +1185,17 @@
         /* ---------- 订阅 preload 派发的状态与形象 ---------- */
         if (api) {
           api.onState(applyState)
-          if (typeof api.onSkin === 'function') api.onSkin(applySkin)
+          if (typeof api.onSkin === 'function') {
+            /* 首帧的主进程回推（did-finish-load 后的 skin 广播）不要冒提示，只对后续切换冒 */
+            var skinSynced = false
+            var skinTipFrom = now() + 1500
+            api.onSkin(function (skin) {
+              var changed = skin !== currentSkin
+              applySkin(skin)
+              if (skinSynced && changed && now() > skinTipFrom) setTip('已切换：' + skinLabel(skin), 1800)
+              skinSynced = true
+            })
+          }
           if (api.reportHitBox) reportHitBox()
           reportPointer(false)
         }

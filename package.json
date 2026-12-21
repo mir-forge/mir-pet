@@ -1,6 +1,6 @@
 {
   "name": "mir-pet",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "MIR 桌面宠物插件：透明置顶小精灵，实时反映 Agent 状态（等待批准 / 干活 / 思考 / 出错 / 完成）。",
   "type": "module",
   "private": true,
